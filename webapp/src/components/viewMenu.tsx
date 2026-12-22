@@ -21,12 +21,14 @@ import GalleryIcon from '../widgets/icons/gallery'
 import GanttIcon from '../widgets/icons/gantt'
 import HierarchyIcon from '../widgets/icons/hierarchy'
 import CFDIcon from '../widgets/icons/cfd'
+import CashflowIcon from '../widgets/icons/cashflow'
 import SchedulerIcon from '../widgets/icons/scheduler'
 import ResourceIcon from '../widgets/icons/resource'
 import TableIcon from '../widgets/icons/table'
 import Menu from '../widgets/menu'
 
 import BoardPermissionGate from './permissions/boardPermissionGate'
+import {defaultCashflowViewFields} from './cashflow/cashflowModel'
 import './viewMenu.scss'
 
 type Props = {
@@ -404,6 +406,41 @@ const ViewMenu = (props: Props) => {
             })
     }, [props.board, props.activeView, props.intl, showView])
 
+    const handleAddViewCashflow = useCallback(() => {
+        const {board, activeView, intl} = props
+
+        Utils.log('addview-cashflow')
+
+        const view = createBoardView()
+        view.title = intl.formatMessage({id: 'View.NewCashflowTitle', defaultMessage: 'Cashflow view'})
+        view.fields.viewType = 'cashflow'
+        view.parentId = board.id
+        view.boardId = board.id
+        view.fields.visiblePropertyIds = [Constants.titleColumnId]
+
+        const oldViewId = activeView.id
+
+        // Pre-pick the date, the amount, the contract link (first task
+        // property), a currency-looking select and a status-like select for
+        // the part colours, so a payments board renders right away. The
+        // month range stays unset: it follows today until the user moves it.
+        Object.assign(view.fields, defaultCashflowViewFields(board.cardProperties || []))
+
+        mutator.insertBlock(
+            view.boardId,
+            view,
+            'add view',
+            async (block: Block) => {
+                setTimeout(() => {
+                    Utils.log(`showView: ${block.id}`)
+                    showView(block.id)
+                }, 120)
+            },
+            async () => {
+                showView(oldViewId)
+            })
+    }, [props.board, props.activeView, props.intl, showView])
+
     const {views, intl} = props
 
     const duplicateViewText = intl.formatMessage({
@@ -442,6 +479,7 @@ const ViewMenu = (props: Props) => {
         case 'hierarchy': return <HierarchyIcon/>
         case 'cfd': return <CFDIcon/>
         case 'scheduler': return <SchedulerIcon/>
+        case 'cashflow': return <CashflowIcon/>
         default: return <div/>
         }
     }
@@ -543,6 +581,12 @@ const ViewMenu = (props: Props) => {
                                 name={intl.formatMessage({id: 'View.Scheduler', defaultMessage: 'Scheduler'})}
                                 icon={<SchedulerIcon/>}
                                 onClick={handleAddViewScheduler}
+                            />
+                            <Menu.Text
+                                id='cashflow'
+                                name={intl.formatMessage({id: 'View.Cashflow', defaultMessage: 'Cashflow'})}
+                                icon={<CashflowIcon/>}
+                                onClick={handleAddViewCashflow}
                             />
                         </div>
                     </Menu.SubMenu>

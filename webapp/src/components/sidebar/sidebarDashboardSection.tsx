@@ -23,6 +23,7 @@ import ResourceIcon from '../../widgets/icons/resource'
 import HierarchyIcon from '../../widgets/icons/hierarchy'
 import CFDIcon from '../../widgets/icons/cfd'
 import SchedulerIcon from '../../widgets/icons/scheduler'
+import CashflowIcon from '../../widgets/icons/cashflow'
 
 // Reuse existing sidebar-item styles so the entry looks like a regular board.
 import './sidebarBoardItem.scss'
@@ -39,6 +40,7 @@ const iconForViewType = (viewType: IViewType): JSX.Element => {
     case 'hierarchy': return <HierarchyIcon/>
     case 'cfd': return <CFDIcon/>
     case 'scheduler': return <SchedulerIcon/>
+    case 'cashflow': return <CashflowIcon/>
     default: return <div/>
     }
 }

@@ -415,15 +415,27 @@ exports[`properties/multiperson user dropdown open 1`] = `
         class="react-select__menu-list react-select__menu-list--is-multi css-1d1qzc4-MenuList"
       >
         <div
-          aria-disabled="false"
-          class="react-select__option react-select__option--is-focused css-63bi6m-option"
-          id="react-select-4-option-2"
-          tabindex="-1"
+          class="react-select__group css-syji7d-Group"
         >
           <div
-            class="MultiPerson-item"
+            class="react-select__group-heading css-jtaw72-group"
+            id="react-select-4-group-0-heading"
           >
-            username-3
+            Board members
+          </div>
+          <div>
+            <div
+              aria-disabled="false"
+              class="react-select__option react-select__option--is-focused css-63bi6m-option"
+              id="react-select-4-option-0-2"
+              tabindex="-1"
+            >
+              <div
+                class="MultiPerson-item"
+              >
+                username-3
+              </div>
+            </div>
           </div>
         </div>
       </div>

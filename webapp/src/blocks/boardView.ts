@@ -5,7 +5,7 @@
 import {Block, createBlock} from './block'
 import {FilterGroup, createFilterGroup} from './filterGroup'
 
-type IViewType = 'board' | 'table' | 'gallery' | 'calendar' | 'gantt' | 'resource' | 'hierarchy' | 'cfd' | 'scheduler'
+type IViewType = 'board' | 'table' | 'gallery' | 'calendar' | 'gantt' | 'resource' | 'hierarchy' | 'cfd' | 'scheduler' | 'cashflow'
 
 // Hierarchy view: layout direction passed to dagre. Top-bottom mirrors the
 // PERT examples in the design doc; LR is handy for very deep trees that
@@ -35,6 +35,14 @@ type BoardViewFields = {
     // Gantt view: id of a select property whose chosen option's color is
     // applied to the corresponding bar.
     colorPropertyId?: string
+    // Gantt view: id of a task/multiTask property naming the card(s) this
+    // card is a milestone of. Such cards are drawn as markers on their
+    // parent's row instead of as their own row.
+    milestoneOfPropertyId?: string
+    // Gantt view: frappe-gantt scale ('Hour', 'Quarter Day', 'Half Day',
+    // 'Day', 'Week', 'Month', 'Year') last picked in the chart's mode
+    // selector. Unset → chosen from the date span of the cards.
+    ganttViewMode?: string
     // Resource view: id of the person / multiPerson property whose values
     // are expanded into one swim-lane row per assignee. A card with N
     // assignees produces N rows in the Resource view (one per person);
@@ -64,6 +72,18 @@ type BoardViewFields = {
     // active states (e.g. hide Done so the chart isn't dominated by
     // completed cards piling up at the top).
     cfdHiddenSeriesKeys?: string[]
+    // Cashflow view: the date comes from dateDisplayPropertyId (date /
+    // deadline only) and the part colours from colorPropertyId. These pick
+    // the number property that is summed, the property whose value names
+    // the row (select / multiSelect / person* / task / multiTask; unset =
+    // one row) and the select whose options keep separate currency totals.
+    cashflowAmountPropertyId?: string
+    cashflowRowPropertyId?: string
+    cashflowCurrencyPropertyId?: string
+    // Cashflow view: first month shown ('YYYY-MM'; unset = 2 months before
+    // today) and how many months are shown (unset = 15).
+    cashflowStartMonth?: string
+    cashflowMonthCount?: number
     sortOptions: ISortOption[]
     visiblePropertyIds: string[]
     visibleOptionIds: string[]
@@ -92,6 +112,8 @@ function createBoardView(block?: Block): BoardView {
             linkedByPropertyId: block?.fields.linkedByPropertyId,
             progressPropertyId: block?.fields.progressPropertyId,
             colorPropertyId: block?.fields.colorPropertyId,
+            milestoneOfPropertyId: block?.fields.milestoneOfPropertyId,
+            ganttViewMode: block?.fields.ganttViewMode,
             resourcePropertyId: block?.fields.resourcePropertyId,
             hierarchyPropertyId: block?.fields.hierarchyPropertyId,
             hierarchyLayout: block?.fields.hierarchyLayout,
@@ -101,6 +123,11 @@ function createBoardView(block?: Block): BoardView {
             cfdDateFrom: block?.fields.cfdDateFrom,
             cfdDateTo: block?.fields.cfdDateTo,
             cfdHiddenSeriesKeys: block?.fields.cfdHiddenSeriesKeys?.slice(),
+            cashflowAmountPropertyId: block?.fields.cashflowAmountPropertyId,
+            cashflowRowPropertyId: block?.fields.cashflowRowPropertyId,
+            cashflowCurrencyPropertyId: block?.fields.cashflowCurrencyPropertyId,
+            cashflowStartMonth: block?.fields.cashflowStartMonth,
+            cashflowMonthCount: block?.fields.cashflowMonthCount,
             sortOptions: block?.fields.sortOptions?.map((o: ISortOption) => ({...o})) || [],
             visiblePropertyIds: block?.fields.visiblePropertyIds?.slice() || [],
             visibleOptionIds: block?.fields.visibleOptionIds?.slice() || [],

@@ -1,3 +1,20 @@
+@import '../../styles/z-index';
+
+// Color-by option suffixes (`propColor<Name>`) → `--prop-<var>` theme
+// variables, for the milestone diamonds and popup swatches.
+$gantt-prop-colors: (
+    'Default': 'default',
+    'Gray': 'gray',
+    'Brown': 'brown',
+    'Orange': 'orange',
+    'Yellow': 'yellow',
+    'Green': 'green',
+    'Blue': 'blue',
+    'Purple': 'purple',
+    'Pink': 'pink',
+    'Red': 'red',
+);
+
 .GanttContainer {
     // Vertical flex column so the inner __layout fills the parent
     // height; the chart's frappe-gantt `.gantt-container` collapses to
@@ -112,18 +129,63 @@
         overflow: hidden;
     }
 
+    // Moved with `top` (see ganttView.tsx): no transform / will-change, so
+    // the cell editors' fixed-position dropdowns can escape the clip.
     &__props-body-inner {
         position: absolute;
         top: 0;
         left: 0;
         right: 0;
-        will-change: transform;
     }
 
     &__props-row {
         display: flex;
         align-items: center;
         border-bottom: 1px solid rgba(var(--center-channel-color-rgb), 0.06);
+
+        &--hover {
+            background: rgba(var(--center-channel-color-rgb), 0.05);
+        }
+    }
+
+    // Name column: opens the card.
+    &__props-name {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        font-weight: 600;
+        cursor: pointer;
+
+        &:hover,
+        &:focus-visible {
+            text-decoration: underline;
+        }
+    }
+
+    // Read-only aggregate of a parent row's milestones (Σ / date range).
+    &__props-aggregate {
+        display: block;
+        overflow: hidden;
+        text-overflow: ellipsis;
+        white-space: nowrap;
+        color: rgba(var(--center-channel-color-rgb), 0.56);
+        font-style: italic;
+    }
+
+    // Cell editors open react-select menus and the date picker as
+    // absolutely positioned boxes inside the cell, which the panel clips.
+    // `position: fixed` with auto offsets keeps them at their in-flow spot
+    // but outside every overflow clip (like the Table, where they spill
+    // out of the cell).
+    &__props-cell [class$='-menu'],
+    &__props-cell .Modal {
+        @include z-index(calculation-dropdown);
+        position: fixed;
+        top: auto;
+        right: auto;
+        bottom: auto;
+        left: auto;
     }
 
     &__props-cell {
@@ -164,6 +226,27 @@
         overflow: hidden;
         text-overflow: ellipsis;
         white-space: nowrap;
+    }
+
+    // Header cells sort on click; the sorted one shows its direction.
+    &__props-cell--header {
+        cursor: pointer;
+        user-select: none;
+
+        &:hover {
+            color: rgb(var(--center-channel-color-rgb));
+        }
+
+        .SortUpIcon,
+        .SortDownIcon {
+            flex: 0 0 auto;
+            width: 12px;
+            height: 12px;
+        }
+    }
+
+    &__props-cell--sorted {
+        color: rgb(var(--center-channel-color-rgb));
     }
 
     // Drag handle on the right edge of each header cell. The wide hit area
@@ -239,6 +322,85 @@
             font-size: 12px;
             word-break: break-word;
             min-width: 0;
+        }
+
+        // "Milestones" list in a row's popup.
+        &__section {
+            margin: 8px 0 4px;
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--g-text-muted, rgba(var(--center-channel-color-rgb), 0.65));
+        }
+
+        &__muted {
+            color: var(--g-text-muted, rgba(var(--center-channel-color-rgb), 0.65));
+        }
+
+        // Small diamond matching the marker colour.
+        &__swatch {
+            display: inline-block;
+            width: 7px;
+            height: 7px;
+            margin: 0 6px 1px 1px;
+            transform: rotate(45deg);
+            background: rgba(var(--center-channel-color-rgb), 0.55);
+        }
+    }
+
+    // Chart row matching the hovered side-panel row.
+    .gantt .grid-row.gantt-row--hover {
+        fill: rgba(var(--center-channel-color-rgb), 0.05);
+    }
+
+    // Milestone diamonds drawn on their parent's row (ganttOverlay.ts).
+    // Fill follows the Color-by option like the bars; the outline in the
+    // surface colour keeps them readable on top of a bar.
+    .gantt .gantt-milestone {
+        cursor: pointer;
+
+        .gantt-milestone__shape {
+            fill: rgba(var(--center-channel-color-rgb), 0.55);
+            stroke: rgb(var(--center-channel-bg-rgb));
+            stroke-width: 1.5;
+            transform-box: fill-box;
+            transform-origin: center;
+            transition: transform 120ms ease;
+        }
+
+        &:hover .gantt-milestone__shape {
+            transform: scale(1.3);
+        }
+    }
+
+    // Range milestones: a band of blocks in the lower part of the parent's
+    // bar (which stays visible above it as the track). The thin outline
+    // keeps pale options (Default is white) visible on a white bar.
+    .gantt .gantt-milestone--segment {
+        .gantt-milestone__shape {
+            fill: rgba(var(--center-channel-color-rgb), 0.16);
+            stroke: rgba(var(--center-channel-color-rgb), 0.24);
+            stroke-width: 0.75;
+            transition: filter 120ms ease;
+        }
+
+        &:hover .gantt-milestone__shape {
+            transform: none;
+            filter: brightness(0.88);
+        }
+
+        .gantt-milestone__label {
+            fill: rgb(var(--center-channel-color-rgb));
+            font-size: 10px;
+            dominant-baseline: central;
+            pointer-events: none;
+        }
+    }
+
+    @each $name, $var in $gantt-prop-colors {
+        .gantt .gantt-milestone.gantt-bar-color-propColor#{$name} .gantt-milestone__shape,
+        .GanttPopup__swatch.gantt-bar-color-propColor#{$name} {
+            fill: var(--prop-#{$var});
+            background: var(--prop-#{$var});
         }
     }
 

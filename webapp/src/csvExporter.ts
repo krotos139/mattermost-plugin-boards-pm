@@ -9,6 +9,7 @@ import {Card} from './blocks/card'
 import {Utils} from './utils'
 import {IAppWindow} from './types'
 import propsRegistry from './properties'
+import {resolveCashflowDateProperty} from './components/cashflow/cashflowModel'
 
 declare let window: IAppWindow
 const hashSignToken = '___hash_sign___'
@@ -63,6 +64,24 @@ class CsvExporter {
             const dateDisplay = board.cardProperties.find((template: IPropertyTemplate) => viewToExport.fields.dateDisplayPropertyId === template.id)
             if (dateDisplay) {
                 visibleProperties.push(dateDisplay)
+            }
+        }
+
+        // Cashflow has no Properties menu: export the properties its
+        // matrix is built from (date, amount, rows, currency, colour).
+        if (viewToExport.fields.viewType === 'cashflow') {
+            const cashflowIds = [
+                resolveCashflowDateProperty(board.cardProperties, viewToExport.fields.dateDisplayPropertyId)?.id,
+                viewToExport.fields.cashflowAmountPropertyId,
+                viewToExport.fields.cashflowRowPropertyId,
+                viewToExport.fields.cashflowCurrencyPropertyId,
+                viewToExport.fields.colorPropertyId,
+            ]
+            for (const id of cashflowIds) {
+                const template = id ? board.cardProperties.find((t: IPropertyTemplate) => t.id === id) : undefined
+                if (template && !visibleProperties.includes(template)) {
+                    visibleProperties.push(template)
+                }
             }
         }
 

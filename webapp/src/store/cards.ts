@@ -218,7 +218,9 @@ function manualOrder(activeView: BoardView, cardA: Card, cardB: Card) {
     return indexA - indexB
 }
 
-function sortCards(cards: Card[], lastCommentByCard: {[key: string]: CommentBlock}, board: Board, activeView: BoardView, usersById: {[key: string]: IUser}): Card[] {
+// Sorts `cards` in place by the view's sortOptions (exported for the
+// Timeline's local, unsaved header sort on read-only boards).
+export function sortCards(cards: Card[], lastCommentByCard: {[key: string]: CommentBlock}, board: Board, activeView: BoardView, usersById: {[key: string]: IUser}): Card[] {
     if (!activeView) {
         return cards
     }

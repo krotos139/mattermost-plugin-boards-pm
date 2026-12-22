@@ -729,7 +729,7 @@ class OctoClient {
     }
 
     async searchTeamUsers(searchQuery: string, excludeBots?: boolean): Promise<IUser[]> {
-        let path = this.teamPath() + `/users?search=${searchQuery}`
+        let path = this.teamPath() + `/users?search=${encodeURIComponent(searchQuery)}`
         if (excludeBots) {
             path += '&exclude_bots=true'
         }

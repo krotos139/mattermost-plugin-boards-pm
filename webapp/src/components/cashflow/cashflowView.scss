@@ -1,0 +1,370 @@
+// Copyright (c) 2020-present Mattermost, Inc. All Rights Reserved.
+// See LICENSE.txt for license information.
+
+@import '../../styles/z-index';
+
+// Select option colours (IPropertyOption.color) → the theme variables the
+// select chips and Timeline bars use; theme.ts swaps them for dark themes.
+$cashflow-prop-colors: (
+    'Default': 'default',
+    'Gray': 'gray',
+    'Brown': 'brown',
+    'Orange': 'orange',
+    'Yellow': 'yellow',
+    'Green': 'green',
+    'Blue': 'blue',
+    'Purple': 'purple',
+    'Pink': 'pink',
+    'Red': 'red',
+);
+
+$cashflow-label-width: 220px;
+$cashflow-month-width: 112px;
+
+@each $name, $var in $cashflow-prop-colors {
+    .CashflowColor--propColor#{$name} {
+        background: var(--prop-#{$var});
+    }
+}
+
+.CashflowColor--none {
+    background: rgba(var(--center-channel-color-rgb), 0.2);
+}
+
+.CashflowContainer {
+    // Same layout chain as the other custom views: a column that fills
+    // the BoardComponent and scrolls inside, never the page.
+    flex: 1;
+    min-height: 0;
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    // centerPanel.scss gives the view a 32px left margin; mirror it.
+    margin-right: 32px;
+    margin-bottom: 16px;
+
+    @media (max-width: 768px) {
+        margin-right: 20px;
+    }
+
+    &__empty {
+        display: flex;
+        flex: 1 1 auto;
+        align-items: center;
+        justify-content: center;
+        padding: 24px;
+        color: rgba(var(--center-channel-color-rgb), 0.6);
+        font-size: 14px;
+        text-align: center;
+        line-height: 1.4;
+    }
+}
+
+.CashflowToolbar {
+    display: flex;
+    flex: 0 0 auto;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+    padding: 12px 0 8px;
+
+    &__arrow {
+        .CompassIcon {
+            font-size: 18px;
+        }
+    }
+
+    &__range {
+        margin: 0 8px;
+        font-size: 14px;
+        font-weight: 600;
+        color: rgb(var(--center-channel-color-rgb));
+        white-space: nowrap;
+    }
+
+    &__note {
+        font-size: 12px;
+        color: rgba(var(--center-channel-color-rgb), 0.64);
+        white-space: nowrap;
+    }
+}
+
+.CashflowScroll {
+    flex: 1 1 auto;
+    min-height: 0;
+    overflow: auto;
+    border-top: solid 1px rgba(var(--center-channel-color-rgb), 0.08);
+}
+
+.CashflowTable {
+    border-collapse: separate;
+    border-spacing: 0;
+    font-size: 14px;
+    color: rgb(var(--center-channel-color-rgb));
+
+    th,
+    td {
+        box-sizing: border-box;
+        border-right: solid 1px rgba(var(--center-channel-color-rgb), 0.08);
+        border-bottom: solid 1px rgba(var(--center-channel-color-rgb), 0.08);
+        background: rgb(var(--center-channel-bg-rgb));
+        padding: 6px 8px;
+        vertical-align: top;
+        text-align: right;
+        font-weight: normal;
+    }
+
+    thead th {
+        @include z-index(table-header);
+        position: sticky;
+        top: 0;
+        height: 44px;
+        vertical-align: middle;
+        color: rgba(var(--center-channel-color-rgb), 0.64);
+        font-size: 12px;
+        font-weight: 600;
+    }
+
+    // First column stays put while the months scroll sideways.
+    &__label,
+    &__corner {
+        @include z-index(table-header);
+        position: sticky;
+        left: 0;
+        width: $cashflow-label-width;
+        min-width: $cashflow-label-width;
+        max-width: $cashflow-label-width;
+        text-align: left !important;
+    }
+
+    thead th.CashflowTable__corner {
+        // Above both sticky axes (header row and first column).
+        z-index: 2; /* stylelint-disable-line property-disallowed-list */
+    }
+
+    &__label {
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-weight: 600 !important;
+    }
+
+    &__labelText {
+        overflow: hidden;
+        text-overflow: ellipsis;
+    }
+
+    &__labelLink {
+        max-width: 100%;
+        padding: 0;
+        border: 0;
+        background: none;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        cursor: pointer;
+
+        &:hover {
+            text-decoration: underline;
+        }
+    }
+
+    &__month {
+        min-width: $cashflow-month-width;
+        white-space: nowrap;
+    }
+
+    &__monthName {
+        color: rgb(var(--center-channel-color-rgb));
+        text-transform: capitalize;
+    }
+
+    &__monthYear {
+        font-weight: normal;
+        font-size: 11px;
+    }
+
+    &__cell {
+        min-width: $cashflow-month-width;
+        height: 44px;
+        white-space: nowrap;
+
+        &--interactive {
+            cursor: pointer;
+
+            &:hover,
+            &:focus-visible {
+                background: rgba(var(--center-channel-color-rgb), 0.05);
+                outline: none;
+            }
+        }
+
+        &--active {
+            box-shadow: inset 0 0 0 2px rgba(var(--button-bg-rgb), 0.48);
+        }
+    }
+
+    &__totalCol {
+        border-left: solid 1px rgba(var(--center-channel-color-rgb), 0.16);
+        font-weight: 600;
+    }
+
+    // Current month: tinted column.
+    td.CashflowTable--today {
+        background: rgba(var(--button-bg-rgb), 0.08);
+    }
+
+    // Sticky header cells sit over scrolled content, so the tint needs an
+    // opaque base.
+    thead th.CashflowTable--today {
+        background: linear-gradient(rgba(var(--button-bg-rgb), 0.08), rgba(var(--button-bg-rgb), 0.08)), rgb(var(--center-channel-bg-rgb));
+        color: rgb(var(--button-bg-rgb));
+
+        .CashflowTable__monthName {
+            color: rgb(var(--button-bg-rgb));
+        }
+    }
+
+    &__totalsRow {
+        th,
+        td {
+            font-weight: 600;
+            background: rgba(var(--center-channel-color-rgb), 0.04);
+        }
+
+        th {
+            background: linear-gradient(rgba(var(--center-channel-color-rgb), 0.04), rgba(var(--center-channel-color-rgb), 0.04)), rgb(var(--center-channel-bg-rgb));
+        }
+
+        &:first-child th,
+        &:first-child td {
+            border-top: solid 1px rgba(var(--center-channel-color-rgb), 0.24);
+        }
+    }
+}
+
+.CashflowCell {
+    &__line + &__line {
+        margin-top: 4px;
+    }
+
+    &__amount {
+        font-variant-numeric: tabular-nums;
+    }
+
+    &__currency {
+        margin-left: 4px;
+        font-size: 11px;
+        color: rgba(var(--center-channel-color-rgb), 0.64);
+    }
+}
+
+// Thin stacked bar: one segment per Color by option, width = share.
+.CashflowBar {
+    display: flex;
+    height: 4px;
+    margin-top: 3px;
+    border-radius: 2px;
+    overflow: hidden;
+    box-shadow: inset 0 0 0 1px rgba(var(--center-channel-color-rgb), 0.12);
+
+    &__seg {
+        flex-basis: 0;
+        min-width: 2px;
+        height: 100%;
+    }
+}
+
+// Rendered in the root portal, so not nested under .CashflowContainer.
+.CashflowPopover {
+    @include z-index(dialog-back);
+    position: fixed;
+    box-sizing: border-box;
+    width: 340px;
+    overflow-y: auto;
+    padding: 10px 12px;
+    border-radius: var(--default-rad, 4px);
+    border: solid 1px rgba(var(--center-channel-color-rgb), 0.16);
+    background: rgb(var(--center-channel-bg-rgb));
+    color: rgb(var(--center-channel-color-rgb));
+    box-shadow: var(--elevation-4, 0 8px 24px rgba(0, 0, 0, 0.12));
+    font-size: 13px;
+
+    &__title {
+        font-weight: 600;
+        font-size: 14px;
+        word-break: break-word;
+    }
+
+    &__totals {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 4px 12px;
+        margin: 2px 0 8px;
+        color: rgba(var(--center-channel-color-rgb), 0.72);
+        font-variant-numeric: tabular-nums;
+    }
+
+    &__list {
+        margin: 0;
+        padding: 0;
+        list-style: none;
+    }
+
+    &__card {
+        display: grid;
+        grid-template-columns: auto 1fr auto;
+        grid-template-areas:
+            'swatch title amount'
+            'swatch meta meta';
+        column-gap: 8px;
+        align-items: baseline;
+        width: 100%;
+        padding: 6px 4px;
+        border: 0;
+        border-radius: 4px;
+        background: none;
+        font: inherit;
+        color: inherit;
+        text-align: left;
+        cursor: pointer;
+
+        &:hover,
+        &:focus-visible {
+            background: rgba(var(--center-channel-color-rgb), 0.08);
+            outline: none;
+        }
+    }
+
+    &__swatch {
+        grid-area: swatch;
+        align-self: center;
+        width: 10px;
+        height: 10px;
+        border-radius: 2px;
+        box-shadow: inset 0 0 0 1px rgba(var(--center-channel-color-rgb), 0.16);
+    }
+
+    &__cardTitle {
+        grid-area: title;
+        overflow: hidden;
+        white-space: nowrap;
+        text-overflow: ellipsis;
+        font-weight: 600;
+    }
+
+    &__amount {
+        grid-area: amount;
+        white-space: nowrap;
+        font-variant-numeric: tabular-nums;
+    }
+
+    &__meta {
+        grid-area: meta;
+        font-size: 12px;
+        color: rgba(var(--center-channel-color-rgb), 0.64);
+    }
+}

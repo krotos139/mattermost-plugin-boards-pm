@@ -41,7 +41,8 @@ const ViewHeaderPropertiesMenu = (props: Props) => {
                 />
             </Button>
             <Menu>
-                {activeView.fields.viewType === 'gallery' &&
+                {/* Timeline: the side panel's Name column. */}
+                {(activeView.fields.viewType === 'gallery' || activeView.fields.viewType === 'gantt') &&
                     <Menu.Switch
                         key={Constants.titleColumnId}
                         id={Constants.titleColumnId}

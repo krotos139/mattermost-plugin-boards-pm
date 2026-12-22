@@ -3,7 +3,7 @@
 
 // Type shim for the vendored frappe-gantt ES bundle. Re-exports the same
 // surface declared in webapp/src/types/frappe-gantt.d.ts.
-import Gantt, {GanttTask, GanttOptions, GanttViewMode} from 'frappe-gantt'
+import Gantt, {GanttTask, GanttOptions, GanttViewMode, GanttBar, dateUtils} from 'frappe-gantt'
 
 export default Gantt
-export {GanttTask, GanttOptions, GanttViewMode}
+export {GanttTask, GanttOptions, GanttViewMode, GanttBar, dateUtils}

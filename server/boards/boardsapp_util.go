@@ -68,6 +68,13 @@ func createBoardsConfig(mmconfig mm_model.Config, baseURL string, serverID strin
 		enableBoardsDeletion = true
 	}
 
+	// Mattermost 11+ dropped BoardsRetentionDays from DataRetentionSettings,
+	// so the pointer is nil there; dereferencing it crashed OnActivate.
+	dataRetentionDays := 0
+	if mmconfig.DataRetentionSettings.BoardsRetentionDays != nil {
+		dataRetentionDays = *mmconfig.DataRetentionSettings.BoardsRetentionDays
+	}
+
 	featureFlags := parseFeatureFlags(mmconfig.FeatureFlags.ToMap())
 
 	showEmailAddress := false
@@ -109,7 +116,7 @@ func createBoardsConfig(mmconfig mm_model.Config, baseURL string, serverID strin
 		NotifyFreqCardSeconds:    getPluginSettingInt(mmconfig, notifyFreqCardSecondsKey, 120),
 		NotifyFreqBoardSeconds:   getPluginSettingInt(mmconfig, notifyFreqBoardSecondsKey, 86400),
 		EnableDataRetention:      enableBoardsDeletion,
-		DataRetentionDays:        *mmconfig.DataRetentionSettings.BoardsRetentionDays,
+		DataRetentionDays:        dataRetentionDays,
 		TeammateNameDisplay:      *mmconfig.TeamSettings.TeammateNameDisplay,
 		ShowEmailAddress:         showEmailAddress,
 		ShowFullName:             showFullName,

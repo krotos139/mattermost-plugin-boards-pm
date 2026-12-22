@@ -119,7 +119,7 @@ exports[`properties/person select user - cancel 2`] = `
       <span
         id="aria-context"
       >
-        option username-4 focused, 1 of 2. 2 results available. Use Up and Down to choose options, press Enter to select the currently focused option, press Escape to exit the menu, press Tab to select the option and exit the menu.
+        option username-1 selected, 1 of 5. 5 results available. Use Up and Down to choose options, press Enter to select the currently focused option, press Escape to exit the menu, press Tab to select the option and exit the menu.
       </span>
     </span>
     <div
@@ -215,6 +215,54 @@ exports[`properties/person select user - cancel 2`] = `
         >
           <div
             class="react-select__group-heading css-jtaw72-group"
+            id="react-select-4-group-0-heading"
+          >
+            Board members
+          </div>
+          <div>
+            <div
+              aria-disabled="false"
+              class="react-select__option react-select__option--is-focused react-select__option--is-selected css-ad52of-option"
+              id="react-select-4-option-0-0"
+              tabindex="-1"
+            >
+              <div
+                class="Person-item"
+              >
+                username-1
+              </div>
+            </div>
+            <div
+              aria-disabled="false"
+              class="react-select__option css-1uk8033-option"
+              id="react-select-4-option-0-1"
+              tabindex="-1"
+            >
+              <div
+                class="Person-item"
+              >
+                username-2
+              </div>
+            </div>
+            <div
+              aria-disabled="false"
+              class="react-select__option css-1uk8033-option"
+              id="react-select-4-option-0-2"
+              tabindex="-1"
+            >
+              <div
+                class="Person-item"
+              >
+                username-3
+              </div>
+            </div>
+          </div>
+        </div>
+        <div
+          class="react-select__group css-syji7d-Group"
+        >
+          <div
+            class="react-select__group-heading css-jtaw72-group"
             id="react-select-4-group-1-heading"
           >
             Not board members
@@ -222,7 +270,7 @@ exports[`properties/person select user - cancel 2`] = `
           <div>
             <div
               aria-disabled="false"
-              class="react-select__option react-select__option--is-focused css-63bi6m-option"
+              class="react-select__option css-1uk8033-option"
               id="react-select-4-option-1-0"
               tabindex="-1"
             >
@@ -371,7 +419,7 @@ exports[`properties/person select user - confirm 2`] = `
       <span
         id="aria-context"
       >
-        option username-4 focused, 1 of 2. 2 results available. Use Up and Down to choose options, press Enter to select the currently focused option, press Escape to exit the menu, press Tab to select the option and exit the menu.
+        option username-1 selected, 1 of 5. 5 results available. Use Up and Down to choose options, press Enter to select the currently focused option, press Escape to exit the menu, press Tab to select the option and exit the menu.
       </span>
     </span>
     <div
@@ -467,6 +515,54 @@ exports[`properties/person select user - confirm 2`] = `
         >
           <div
             class="react-select__group-heading css-jtaw72-group"
+            id="react-select-2-group-0-heading"
+          >
+            Board members
+          </div>
+          <div>
+            <div
+              aria-disabled="false"
+              class="react-select__option react-select__option--is-focused react-select__option--is-selected css-ad52of-option"
+              id="react-select-2-option-0-0"
+              tabindex="-1"
+            >
+              <div
+                class="Person-item"
+              >
+                username-1
+              </div>
+            </div>
+            <div
+              aria-disabled="false"
+              class="react-select__option css-1uk8033-option"
+              id="react-select-2-option-0-1"
+              tabindex="-1"
+            >
+              <div
+                class="Person-item"
+              >
+                username-2
+              </div>
+            </div>
+            <div
+              aria-disabled="false"
+              class="react-select__option css-1uk8033-option"
+              id="react-select-2-option-0-2"
+              tabindex="-1"
+            >
+              <div
+                class="Person-item"
+              >
+                username-3
+              </div>
+            </div>
+          </div>
+        </div>
+        <div
+          class="react-select__group css-syji7d-Group"
+        >
+          <div
+            class="react-select__group-heading css-jtaw72-group"
             id="react-select-2-group-1-heading"
           >
             Not board members
@@ -474,7 +570,7 @@ exports[`properties/person select user - confirm 2`] = `
           <div>
             <div
               aria-disabled="false"
-              class="react-select__option react-select__option--is-focused css-63bi6m-option"
+              class="react-select__option css-1uk8033-option"
               id="react-select-2-option-1-0"
               tabindex="-1"
             >

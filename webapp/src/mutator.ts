@@ -903,6 +903,32 @@ class Mutator {
         )
     }
 
+    async changeViewMilestoneOfPropertyId(boardId: string, viewId: string, oldMilestoneOfPropertyId: string|undefined, milestoneOfPropertyId: string|undefined): Promise<void> {
+        await undoManager.perform(
+            async () => {
+                await octoClient.patchBlock(boardId, viewId, patchOrDelete('milestoneOfPropertyId', milestoneOfPropertyId))
+            },
+            async () => {
+                await octoClient.patchBlock(boardId, viewId, patchOrDelete('milestoneOfPropertyId', oldMilestoneOfPropertyId))
+            },
+            'milestones',
+            this.undoDisplayId,
+        )
+    }
+
+    async changeViewGanttViewMode(boardId: string, viewId: string, oldGanttViewMode: string|undefined, ganttViewMode: string|undefined): Promise<void> {
+        await undoManager.perform(
+            async () => {
+                await octoClient.patchBlock(boardId, viewId, patchOrDelete('ganttViewMode', ganttViewMode))
+            },
+            async () => {
+                await octoClient.patchBlock(boardId, viewId, patchOrDelete('ganttViewMode', oldGanttViewMode))
+            },
+            'timeline scale',
+            this.undoDisplayId,
+        )
+    }
+
     async changeViewResourcePropertyId(boardId: string, viewId: string, oldResourcePropertyId: string|undefined, resourcePropertyId: string|undefined): Promise<void> {
         await undoManager.perform(
             async () => {
@@ -999,6 +1025,64 @@ class Mutator {
                 await octoClient.patchBlock(boardId, viewId, buildPatch(oldKeys))
             },
             'cfd hidden states',
+            this.undoDisplayId,
+        )
+    }
+
+    // Cashflow view: property picks for the amount, the rows and the
+    // currency split. Unset (undefined) removes the field.
+    private async changeViewOptionalStringField(boardId: string, viewId: string, field: string, oldValue: string|undefined, newValue: string|undefined, description: string): Promise<void> {
+        await undoManager.perform(
+            async () => {
+                await octoClient.patchBlock(boardId, viewId, patchOrDelete(field, newValue))
+            },
+            async () => {
+                await octoClient.patchBlock(boardId, viewId, patchOrDelete(field, oldValue))
+            },
+            description,
+            this.undoDisplayId,
+        )
+    }
+
+    async changeViewCashflowAmountPropertyId(boardId: string, viewId: string, oldId: string|undefined, newId: string|undefined): Promise<void> {
+        await this.changeViewOptionalStringField(boardId, viewId, 'cashflowAmountPropertyId', oldId, newId, 'cashflow amount')
+    }
+
+    async changeViewCashflowRowPropertyId(boardId: string, viewId: string, oldId: string|undefined, newId: string|undefined): Promise<void> {
+        await this.changeViewOptionalStringField(boardId, viewId, 'cashflowRowPropertyId', oldId, newId, 'cashflow rows by')
+    }
+
+    async changeViewCashflowCurrencyPropertyId(boardId: string, viewId: string, oldId: string|undefined, newId: string|undefined): Promise<void> {
+        await this.changeViewOptionalStringField(boardId, viewId, 'cashflowCurrencyPropertyId', oldId, newId, 'cashflow currency')
+    }
+
+    // Cashflow view: first month ('YYYY-MM') and month count in one patch.
+    // An undefined part is removed, so the view falls back to the default
+    // (start relative to today / 15 months).
+    async changeViewCashflowRange(boardId: string, viewId: string, oldRange: {startMonth?: string, monthCount?: number}, newRange: {startMonth?: string, monthCount?: number}): Promise<void> {
+        const buildPatch = (range: {startMonth?: string, monthCount?: number}): BlockPatch => {
+            const updatedFields: Record<string, string|number> = {}
+            const deletedFields: string[] = []
+            if (range.startMonth === undefined) {
+                deletedFields.push('cashflowStartMonth')
+            } else {
+                updatedFields.cashflowStartMonth = range.startMonth
+            }
+            if (range.monthCount === undefined) {
+                deletedFields.push('cashflowMonthCount')
+            } else {
+                updatedFields.cashflowMonthCount = range.monthCount
+            }
+            return {updatedFields, deletedFields}
+        }
+        await undoManager.perform(
+            async () => {
+                await octoClient.patchBlock(boardId, viewId, buildPatch(newRange))
+            },
+            async () => {
+                await octoClient.patchBlock(boardId, viewId, buildPatch(oldRange))
+            },
+            'cashflow months',
             this.undoDisplayId,
         )
     }

@@ -47,14 +47,57 @@ declare module 'frappe-gantt' {
         on_date_change?: (task: GanttTask, start: Date, end: Date) => void
         on_progress_change?: (task: GanttTask, progress: number) => void
         on_view_change?: (mode: GanttViewMode) => void
+        // Local patch in the vendored bundle: fired at the end of every
+        // `render()` (construction, view-mode switch, padding extension).
+        on_render?: (gantt: Gantt) => void
+        // Map of fill colour -> day predicate / list ('weekend' preset).
+        // An empty object disables the per-day highlight pass.
+        holidays?: Record<string, unknown>
+    }
+
+    // Internal per-bar object (frappe's `Bar`). Only the bits the overlay
+    // layers read are declared.
+    export interface GanttBar {
+        task: GanttTask
+        $bar: SVGRectElement
+        group: SVGGElement
+        update_arrow_position(): void
     }
 
     export default class Gantt {
         constructor(wrapper: HTMLElement | string, tasks: GanttTask[], options?: GanttOptions)
         refresh(tasks: GanttTask[]): void
         update_options(options: GanttOptions): void
-        update_task(id: string, new_details: Partial<GanttTask>): void
-        change_view_mode(mode: GanttViewMode, maintain_pos?: boolean): void
+        // `_start` / `_end` are frappe's cached Date values; pass them to
+        // move a bar (end is exclusive), otherwise `refresh()` keeps the
+        // old position.
+        update_task(id: string, newDetails: Partial<GanttTask> & {_start?: Date, _end?: Date}): void
+        change_view_mode(mode: GanttViewMode, maintainPos?: boolean): void
         scroll_current(): void
+
+        // Internals read by the Timeline overlays (milestone markers,
+        // view-mode switching). Present on every instance after
+        // construction; not part of frappe's documented API.
+        $svg: SVGSVGElement
+        $container: HTMLElement
+        gantt_start: Date
+        gantt_end: Date
+        options: GanttOptions & {view_mode: GanttViewMode}
+        config: {
+            unit: string
+            step: number
+            column_width: number
+            header_height: number
+            view_mode: {name: GanttViewMode}
+        }
+        get_bar(id: string): GanttBar | undefined
+        show_popup(opts: {x: number, y: number, task: GanttTask, target: Element}): void
+        hide_popup(): void
+    }
+
+    // frappe's `date_utils` (exported as `dateUtils` by the vendored bundle's local patch).
+    export const dateUtils: {
+        diff(a: Date, b: Date, unit?: string): number
+        add(date: Date, qty: number, unit: string): Date
     }
 }

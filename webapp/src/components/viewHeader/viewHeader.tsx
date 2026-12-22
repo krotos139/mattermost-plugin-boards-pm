@@ -40,6 +40,7 @@ import ViewHeaderPropertiesMenu from './viewHeaderPropertiesMenu'
 import ViewHeaderGroupByMenu from './viewHeaderGroupByMenu'
 import ViewHeaderDisplayByMenu from './viewHeaderDisplayByMenu'
 import ViewHeaderLinkedByMenu from './viewHeaderLinkedByMenu'
+import ViewHeaderMilestonesMenu from './viewHeaderMilestonesMenu'
 import ViewHeaderProgressByMenu from './viewHeaderProgressByMenu'
 import ViewHeaderColorByMenu from './viewHeaderColorByMenu'
 import ViewHeaderResourceByMenu from './viewHeaderResourceByMenu'
@@ -49,6 +50,12 @@ import ViewHeaderHierarchyColorByMenu from './viewHeaderHierarchyColorByMenu'
 import ViewHeaderCFDGroupByMenu from './viewHeaderCFDGroupByMenu'
 import ViewHeaderCFDDateRangeMenu from './viewHeaderCFDDateRangeMenu'
 import ViewHeaderCFDStatesMenu from './viewHeaderCFDStatesMenu'
+import {
+    ViewHeaderCashflowAmountMenu,
+    ViewHeaderCashflowCurrencyMenu,
+    ViewHeaderCashflowDateByMenu,
+    ViewHeaderCashflowRowsByMenu,
+} from './viewHeaderCashflowMenus'
 import ViewHeaderSortMenu from './viewHeaderSortMenu'
 import ViewHeaderActionsMenu from './viewHeaderActionsMenu'
 import ViewHeaderSearch from './viewHeaderSearch'
@@ -95,7 +102,12 @@ const ViewHeader = (props: Props) => {
     // Scheduler picks the per-event color from a Select property too, but
     // doesn't have a "progress" concept — separate predicate keeps the two
     // controls grouped only where they're both meaningful.
-    const withColorBy = withProgressAndColor || activeView.fields.viewType === 'scheduler'
+    // Cashflow view: its own Date by / Amount / Rows by / Currency menus
+    // (the month range lives in the view's toolbar so read-only viewers
+    // can move it too); "Color by" tints the parts of each money cell.
+    // Like CFD it has no Sort or Properties — rows are ordered by date.
+    const withCashflowControls = activeView.fields.viewType === 'cashflow'
+    const withColorBy = withProgressAndColor || activeView.fields.viewType === 'scheduler' || withCashflowControls
     const withResourceBy = activeView.fields.viewType === 'resource'
     // Hierarchy view exposes its own trio of header menus (parent property,
     // layout direction, node tint) and skips Sort entirely — node order is
@@ -105,13 +117,19 @@ const ViewHeader = (props: Props) => {
     // and skips Sort + Group + Properties — its data axis is time, not a
     // card list, so the standard controls don't apply.
     const withCFDControls = activeView.fields.viewType === 'cfd'
-    const withSortBy = activeView.fields.viewType !== 'calendar' && activeView.fields.viewType !== 'gantt' && activeView.fields.viewType !== 'resource' && activeView.fields.viewType !== 'hierarchy' && activeView.fields.viewType !== 'cfd' && activeView.fields.viewType !== 'scheduler'
+    const withSortBy = activeView.fields.viewType !== 'calendar' && activeView.fields.viewType !== 'gantt' && activeView.fields.viewType !== 'resource' && activeView.fields.viewType !== 'hierarchy' && activeView.fields.viewType !== 'cfd' && activeView.fields.viewType !== 'scheduler' && !withCashflowControls
 
     // Gantt's "Linked by" lookup needs the resolved property template, not
     // just the id, so the button can show a human label and the menu can
     // render the current pick with a checkmark.
     const linkedByProperty = withLinkedBy && activeView.fields.linkedByPropertyId ?
         board.cardProperties.find((p) => p.id === activeView.fields.linkedByPropertyId) :
+        undefined
+
+    // Gantt-only, like "Linked by": the task property whose value names the
+    // card(s) a card is drawn on as a milestone marker.
+    const milestoneOfProperty = withLinkedBy && activeView.fields.milestoneOfPropertyId ?
+        board.cardProperties.find((p) => p.id === activeView.fields.milestoneOfPropertyId) :
         undefined
 
     // Same as linkedByProperty above — resolve here so the button label can
@@ -236,7 +254,7 @@ const ViewHeader = (props: Props) => {
                     menu suggested a setting the user could change but
                     that did nothing on this view. */}
 
-                {!withCFDControls && (
+                {!withCFDControls && !withCashflowControls && (
                     <ViewHeaderPropertiesMenu
                         properties={board.cardProperties}
                         activeView={activeView}
@@ -266,6 +284,37 @@ const ViewHeader = (props: Props) => {
                     properties={board.cardProperties}
                     activeView={activeView}
                     linkedByPropertyName={linkedByProperty?.name}
+                />}
+
+                {withLinkedBy &&
+                <ViewHeaderMilestonesMenu
+                    properties={board.cardProperties}
+                    activeView={activeView}
+                    milestoneOfPropertyName={milestoneOfProperty?.name}
+                />}
+
+                {withCashflowControls &&
+                <ViewHeaderCashflowDateByMenu
+                    properties={board.cardProperties}
+                    activeView={activeView}
+                />}
+
+                {withCashflowControls &&
+                <ViewHeaderCashflowAmountMenu
+                    properties={board.cardProperties}
+                    activeView={activeView}
+                />}
+
+                {withCashflowControls &&
+                <ViewHeaderCashflowRowsByMenu
+                    properties={board.cardProperties}
+                    activeView={activeView}
+                />}
+
+                {withCashflowControls &&
+                <ViewHeaderCashflowCurrencyMenu
+                    properties={board.cardProperties}
+                    activeView={activeView}
                 />}
 
                 {withResourceBy &&

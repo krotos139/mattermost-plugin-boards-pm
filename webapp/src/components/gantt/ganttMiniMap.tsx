@@ -14,12 +14,19 @@
 //
 // Re-poll triggers:
 //   - `version` prop bump (parent recomputed bars / structure)
+//   - GANTT_RENDERED_EVENT dispatched on the chart wrapper (parent's
+//     frappe `on_render` hook: rebuilds, scale switches, padding extensions)
 //   - ResizeObserver on the chart's scroll container
 //   - native `scroll` event for the viewport rect (cheap path)
 
 import React, {RefObject, useCallback, useEffect, useRef, useState} from 'react'
 
 import './ganttMiniMap.scss'
+
+// Event a parent may dispatch on `containerRef.current` after frappe-gantt
+// re-rendered, so the minimap re-reads bars (and re-binds if the scroll
+// container was replaced).
+export const GANTT_RENDERED_EVENT = 'ganttrendered'
 
 const MINIMAP_WIDTH = 220
 const MINIMAP_HEIGHT = 100
@@ -107,7 +114,10 @@ export default function GanttMiniMap({containerRef, version}: Props) {
     // React's effect phase on first mount, so we can't rely on it being
     // present synchronously — poll briefly until it appears, then attach
     // listeners. Re-runs on `version` bumps so a parent rebuild that
-    // re-creates the scroller gets fresh listeners.
+    // re-creates the scroller gets fresh listeners. Child effects run before
+    // the parent's rebuild effect, so on a rebuild the first attach can
+    // still see the old scroller; the parent's GANTT_RENDERED_EVENT then
+    // re-binds to the new one.
     useEffect(() => {
         let scroller: HTMLElement | null = null
         let onScroll: (() => void) | null = null
@@ -116,46 +126,63 @@ export default function GanttMiniMap({containerRef, version}: Props) {
         let retryTimer: number | undefined
         let initialRefreshTimer: number | undefined
 
-        const attach = () => {
-            scroller = findScrollerFor(containerRef.current)
-            if (!scroller) {
-                if (attempts++ < 30) {
-                    retryTimer = window.setTimeout(attach, 50)
-                }
-                return
-            }
-            const target = scroller
-            onScroll = () => {
-                setDims((d) => ({
-                    ...d,
-                    scrollLeft: target.scrollLeft,
-                    scrollTop: target.scrollTop,
-                }))
-            }
-            scroller.addEventListener('scroll', onScroll, {passive: true})
-            ro = new ResizeObserver(() => refreshAll())
-            ro.observe(scroller)
-            // Read bars / dims once now that the scroller is attached.
-            // Wait one tick so frappe-gantt has flushed its DOM after
-            // `gantt.refresh` / `new Gantt()`.
-            initialRefreshTimer = window.setTimeout(refreshAll, 50)
-        }
-
-        attach()
-
-        return () => {
-            if (retryTimer !== undefined) {
-                clearTimeout(retryTimer)
-            }
-            if (initialRefreshTimer !== undefined) {
-                clearTimeout(initialRefreshTimer)
-            }
+        const detach = () => {
             if (scroller && onScroll) {
                 scroller.removeEventListener('scroll', onScroll)
             }
             if (ro) {
                 ro.disconnect()
             }
+            scroller = null
+            onScroll = null
+            ro = null
+        }
+
+        const attach = () => {
+            const next = findScrollerFor(containerRef.current)
+            if (!next) {
+                if (attempts++ < 30) {
+                    retryTimer = window.setTimeout(attach, 50)
+                }
+                return
+            }
+            if (next !== scroller) {
+                detach()
+                scroller = next
+                const target = next
+                onScroll = () => {
+                    setDims((d) => ({
+                        ...d,
+                        scrollLeft: target.scrollLeft,
+                        scrollTop: target.scrollTop,
+                    }))
+                }
+                next.addEventListener('scroll', onScroll, {passive: true})
+                ro = new ResizeObserver(() => refreshAll())
+                ro.observe(next)
+            }
+            // Read bars / dims once now that the scroller is attached.
+            // Wait one tick so frappe-gantt has flushed its DOM after
+            // `gantt.refresh` / `new Gantt()`.
+            if (initialRefreshTimer !== undefined) {
+                clearTimeout(initialRefreshTimer)
+            }
+            initialRefreshTimer = window.setTimeout(refreshAll, 50)
+        }
+
+        attach()
+        const wrapper = containerRef.current
+        wrapper?.addEventListener(GANTT_RENDERED_EVENT, attach)
+
+        return () => {
+            wrapper?.removeEventListener(GANTT_RENDERED_EVENT, attach)
+            if (retryTimer !== undefined) {
+                clearTimeout(retryTimer)
+            }
+            if (initialRefreshTimer !== undefined) {
+                clearTimeout(initialRefreshTimer)
+            }
+            detach()
         }
     }, [containerRef, refreshAll, version])
 

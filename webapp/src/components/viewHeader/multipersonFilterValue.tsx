@@ -37,6 +37,7 @@ const MultiPersonFilterValue = (props: Props): JSX.Element => {
             readOnly={false}
             emptyDisplayValue={emptyDisplayValue}
             showMe={true}
+            includeInactive={true}
             closeMenuOnSelect={false}
             onChange={(items: MultiValue<IUser>, action) => {
                 const filterIndex = view.fields.filter.filters.indexOf(filter)

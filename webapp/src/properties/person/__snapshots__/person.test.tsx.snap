@@ -411,15 +411,27 @@ exports[`properties/person user dropdown open 1`] = `
         class="react-select__menu-list css-1d1qzc4-MenuList"
       >
         <div
-          aria-disabled="false"
-          class="react-select__option react-select__option--is-focused react-select__option--is-selected css-ad52of-option"
-          id="react-select-5-option-0"
-          tabindex="-1"
+          class="react-select__group css-syji7d-Group"
         >
           <div
-            class="Person-item"
+            class="react-select__group-heading css-jtaw72-group"
+            id="react-select-5-group-0-heading"
           >
-            username-1
+            Board members
+          </div>
+          <div>
+            <div
+              aria-disabled="false"
+              class="react-select__option react-select__option--is-focused react-select__option--is-selected css-ad52of-option"
+              id="react-select-5-option-0-0"
+              tabindex="-1"
+            >
+              <div
+                class="Person-item"
+              >
+                username-1
+              </div>
+            </div>
           </div>
         </div>
       </div>

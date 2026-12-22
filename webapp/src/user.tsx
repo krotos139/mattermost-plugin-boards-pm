@@ -13,6 +13,9 @@ interface IUser {
     props: Record<string, any>
     create_at: number
     update_at: number
+
+    // Set (> 0) by the server for deactivated users.
+    delete_at?: number
     is_bot: boolean
     is_guest: boolean
     permissions?: string[]

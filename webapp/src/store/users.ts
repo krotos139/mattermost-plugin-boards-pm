@@ -31,6 +31,11 @@ export const versionProperty = 'version72MessageCanceled'
 type UsersStatus = {
     me: IUser|null
     boardUsers: {[key: string]: IUser}
+
+    // Users that are not (or no longer) board members but are still
+    // referenced by cards, e.g. people set in person properties. Loaded on
+    // demand by the person picker.
+    knownUsers: {[key: string]: IUser}
     loggedIn: boolean|null
     blockSubscriptions: Subscription[]
     myConfig: Record<string, UserPreference>
@@ -44,6 +49,7 @@ export const fetchUserBlockSubscriptions = createAsyncThunk(
 const initialState = {
     me: null,
     boardUsers: {},
+    knownUsers: {},
     loggedIn: null,
     userWorkspaces: [],
     blockSubscriptions: [],
@@ -67,6 +73,14 @@ const usersSlice = createSlice({
         addBoardUsers: (state, action: PayloadAction<IUser[]>) => {
             action.payload.forEach((user: IUser) => {
                 state.boardUsers[user.id] = user
+            })
+        },
+        addKnownUsers: (state, action: PayloadAction<IUser[]>) => {
+            if (!state.knownUsers) {
+                state.knownUsers = {}
+            }
+            action.payload.forEach((user: IUser) => {
+                state.knownUsers[user.id] = user
             })
         },
         removeBoardUsersById: (state, action: PayloadAction<string[]>) => {
@@ -119,12 +133,14 @@ const usersSlice = createSlice({
     },
 })
 
-export const {setMe, setBoardUsers, removeBoardUsersById, addBoardUsers, followBlock, unfollowBlock, patchProps} = usersSlice.actions
+export const {setMe, setBoardUsers, removeBoardUsersById, addBoardUsers, addKnownUsers, followBlock, unfollowBlock, patchProps} = usersSlice.actions
 export const {reducer} = usersSlice
 
 export const getMe = (state: RootState): IUser|null => state.users.me
 export const getLoggedIn = (state: RootState): boolean|null => state.users.loggedIn
 export const getBoardUsers = (state: RootState): {[key: string]: IUser} => state.users.boardUsers
+const noKnownUsers: {[key: string]: IUser} = {}
+export const getKnownUsers = (state: RootState): {[key: string]: IUser} => state.users.knownUsers || noKnownUsers
 export const getMyConfig = (state: RootState): Record<string, UserPreference> => state.users.myConfig || {} as Record<string, UserPreference>
 
 export const getBoardUsersList = createSelector(

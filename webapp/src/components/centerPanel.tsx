@@ -59,6 +59,7 @@ import HierarchyView from './hierarchy/hierarchyView'
 import ResourceView from './resource/resourceView'
 import CFDView from './cfd/cfdView'
 import SchedulerView from './scheduler/schedulerView'
+import CashflowView from './cashflow/cashflowView'
 
 import CardLimitNotification from './cardLimitNotification'
 
@@ -553,6 +554,15 @@ const CenterPanel = (props: Props) => {
                     activeView={props.activeView}
                     readonly={props.readonly}
                     dateDisplayProperty={props.dateDisplayProperty}
+                    showCard={showCard}
+                />}
+
+            {activeView.fields.viewType === 'cashflow' &&
+                <CashflowView
+                    board={props.board}
+                    cards={props.cards}
+                    activeView={props.activeView}
+                    readonly={props.readonly}
                     showCard={showCard}
                 />}
 

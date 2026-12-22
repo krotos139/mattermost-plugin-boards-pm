@@ -165,6 +165,7 @@ const ViewHeaderAllTasksFilter = (props: Props): JSX.Element => {
                                 isMulti={false}
                                 readOnly={busy}
                                 showMe={true}
+                                includeInactive={true}
                                 emptyDisplayValue={intl.formatMessage({id: 'AllTasks.filter-placeholder', defaultMessage: 'Pick a user…'})}
                                 onChange={onChange as unknown as (items: any, action: ActionMeta<IUser>) => void}
                             />

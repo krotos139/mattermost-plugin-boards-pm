@@ -16,6 +16,31 @@
 // patch wraps the id with `CSS.escape()` and guards against a missing
 // highlight element (some bars genuinely have no highlight rect, e.g.
 // group aggregate bars in the Resource view).
+//
+// LOCAL PATCH (search for `trigger_event("render"`): `render()` fires an
+// `on_render(gantt)` hook once the SVG is rebuilt (construction, view-mode
+// switch, infinite-padding extension) so the Timeline can redraw overlay
+// layers (milestone markers) that `clear()` wipes.
+//
+// LOCAL PATCH (search for `LOCAL PATCH: wheel`): upstream extends the
+// infinite padding when the scroll position is within *half the scroll
+// width* of an edge, which is true for one side on every wheel event — so
+// each wheel tick (vertical ones included) re-rendered the whole chart and
+// grew it by 10 units. The threshold is now one viewport width, and the
+// left-extension scroll compensation divides by `step` so Week / sub-day
+// scales no longer jump sideways.
+//
+// LOCAL PATCH: frappe's `date_utils` is exported as `dateUtils` (bottom of
+// file) so overlays can map dates to x with the same math as the bars.
+//
+// LOCAL PATCH (search for `LOCAL PATCH: calendar`): Month / Year scales are
+// calendar-exact. Upstream put a date at `month index + day / 31` (the 1st
+// of a month landed 1/31 column right of its grid line) and sized bars at
+// 30-day months / 365-day years, so a 39-month bar overhung the header
+// grid by ~0.6 month. Now `diff` in months / years is calendar-exact, bar
+// width is x(end) - x(start) on those scales, and drags convert x back to a
+// date with the exact inverse (upstream truncated to whole months / years).
+// The header columns and tick lines were already calendar-aligned.
 /* eslint-disable */
 const v = "year", k = "month", M = "day", D = "hour", T = "minute", L = "second", S = "millisecond", d = {
   parse_duration(n) {
@@ -82,8 +107,8 @@ const v = "year", k = "month", M = "day", D = "hour", T = "minute", L = "second"
   diff(n, t, e = "day") {
     let i, s, r, a, o, h, g;
     i = n - t + (t.getTimezoneOffset() - n.getTimezoneOffset()) * 6e4, s = i / 1e3, a = s / 60, r = a / 60, o = r / 24;
-    let l = n.getFullYear() - t.getFullYear(), _ = n.getMonth() - t.getMonth();
-    return _ += n.getDate() / 31, h = l * 12 + _, n.getDate() < t.getDate() && h--, g = h / 12, e.endsWith("s") || (e += "s"), Math.round(
+    // LOCAL PATCH: calendar — was `month index + getDate() / 31`, years = months / 12.
+    return h = calendarMonths(n) - calendarMonths(t), g = calendarYears(n) - calendarYears(t), e.endsWith("s") || (e += "s"), Math.round(
       {
         milliseconds: i,
         seconds: s,
@@ -188,6 +213,18 @@ const v = "year", k = "month", M = "day", D = "hour", T = "minute", L = "second"
     return n.getFullYear() % 4 ? 365 : 366;
   }
 };
+// LOCAL PATCH: calendar — position of a date in (fractional) calendar
+// months / years: the 1st of a month / Jan 1 is a whole number.
+function dayFraction(n) {
+  return (n.getHours() * 3600 + n.getMinutes() * 60 + n.getSeconds() + n.getMilliseconds() / 1e3) / 86400;
+}
+function calendarMonths(n) {
+  return n.getFullYear() * 12 + n.getMonth() + (n.getDate() - 1 + dayFraction(n)) / d.get_days_in_month(n);
+}
+function calendarYears(n) {
+  const t = Math.round((new Date(n.getFullYear(), n.getMonth(), n.getDate()) - new Date(n.getFullYear(), 0, 1)) / 864e5);
+  return n.getFullYear() + (t + dayFraction(n)) / d.get_days_in_year(n);
+}
 function x(n, t, e) {
   return n = n + "", t = t >> 0, e = String(typeof e < "u" ? e : " "), n.length > t ? String(n) : (t = t - n.length, t > e.length && (e += e.repeat(t / e.length)), e.slice(0, t) + String(n));
 }
@@ -346,7 +383,7 @@ class F {
     });
   }
   prepare_values() {
-    this.invalid = this.task.invalid, this.height = this.gantt.options.bar_height, this.image_size = this.height - 5, this.task._start || (this.task._start = new Date(this.task.start)), this.task._end || (this.task._end = new Date(this.task.end)), this.compute_x(), this.compute_y(), this.compute_duration(), this.corner_radius = this.gantt.options.bar_corner_radius, this.width = this.gantt.config.column_width * this.duration, (!this.task.progress || this.task.progress < 0) && (this.task.progress = 0), this.task.progress > 100 && (this.task.progress = 100);
+    this.invalid = this.task.invalid, this.height = this.gantt.options.bar_height, this.image_size = this.height - 5, this.task._start || (this.task._start = new Date(this.task.start)), this.task._end || (this.task._end = new Date(this.task.end)), this.compute_x(), this.compute_y(), this.compute_duration(), this.corner_radius = this.gantt.options.bar_corner_radius, this.width = this.gantt.is_calendar_unit() ? this.gantt.date_to_x(this.task._end) - this.x : this.gantt.config.column_width * this.duration, (!this.task.progress || this.task.progress < 0) && (this.task.progress = 0), this.task.progress > 100 && (this.task.progress = 100);
   }
   prepare_helpers() {
     SVGElement.prototype.getX = function() {
@@ -598,6 +635,11 @@ class F {
     this.action_completed = !0, setTimeout(() => this.action_completed = !1, 1e3);
   }
   compute_start_end_date() {
+    if (this.gantt.is_calendar_unit()) {
+      // LOCAL PATCH: calendar — exact inverse instead of whole-unit truncation.
+      const n = this.$bar;
+      return { new_start_date: this.gantt.x_to_date(n.getX()), new_end_date: this.gantt.x_to_date(n.getX() + n.getWidth()) };
+    }
     const t = this.$bar, e = t.getX() / this.gantt.config.column_width;
     let i = d.add(
       this.gantt.gantt_start,
@@ -1025,7 +1067,7 @@ class B {
     this.bind_grid_click(), this.bind_holiday_labels(), this.bind_bar_events();
   }
   render() {
-    this.clear(), this.setup_layers(), this.make_grid(), this.make_dates(), this.make_grid_extras(), this.make_bars(), this.make_arrows(), this.map_arrows_on_bars(), this.set_dimensions(), this.set_scroll_position(this.options.scroll_to);
+    this.clear(), this.setup_layers(), this.make_grid(), this.make_dates(), this.make_grid_extras(), this.make_bars(), this.make_arrows(), this.map_arrows_on_bars(), this.set_dimensions(), this.trigger_event("render", [this]), this.set_scroll_position(this.options.scroll_to);
   }
   setup_layers() {
     this.layers = {};
@@ -1504,14 +1546,14 @@ class B {
     }), this.options.infinite_padding) {
       let l = !1;
       p.on(this.$container, "mousewheel", (_) => {
-        let c = this.$container.scrollWidth / 2;
+        let c = this.$container.clientWidth; // LOCAL PATCH: wheel (was scrollWidth / 2)
         if (!l && _.currentTarget.scrollLeft <= c) {
           let u = _.currentTarget.scrollLeft;
           l = !0, this.gantt_start = d.add(
             this.gantt_start,
             -this.config.extend_by_units,
             this.config.unit
-          ), this.setup_date_values(), this.render(), _.currentTarget.scrollLeft = u + this.config.column_width * this.config.extend_by_units, setTimeout(() => l = !1, 300);
+          ), this.setup_date_values(), this.render(), _.currentTarget.scrollLeft = u + this.config.column_width * this.config.extend_by_units / this.config.step, setTimeout(() => l = !1, 300); // LOCAL PATCH: wheel (/ step — Week mode extends by days, not columns)
         }
         if (!l && _.currentTarget.scrollWidth - (_.currentTarget.scrollLeft + _.currentTarget.clientWidth) <= c) {
           let u = _.currentTarget.scrollLeft;
@@ -1665,6 +1707,17 @@ class B {
   view_is(t) {
     return typeof t == "string" ? this.config.view_mode.name === t : Array.isArray(t) ? t.some(view_is) : this.config.view_mode.name === t.name;
   }
+  // LOCAL PATCH: calendar — Month / Year scales use calendar-exact geometry.
+  is_calendar_unit() {
+    return this.config.unit === "month" || this.config.unit === "year";
+  }
+  date_to_x(t) {
+    return d.diff(t, this.gantt_start, this.config.unit) / this.config.step * this.config.column_width;
+  }
+  x_to_date(t) {
+    const e = t / this.config.column_width * this.config.step, m = this.config.unit === "month", i = (m ? calendarMonths(this.gantt_start) : calendarYears(this.gantt_start)) + e, s = Math.floor(i), r = m ? new Date(Math.floor(s / 12), s % 12, 1) : new Date(s, 0, 1), a = (i - s) * (m ? d.get_days_in_month(r) : d.get_days_in_year(r)), o = Math.floor(a);
+    return new Date(r.getFullYear(), r.getMonth(), 1 + o, 0, 0, 0, Math.round((a - o) * 864e5));
+  }
   get_task(t) {
     return this.tasks.find((e) => e.id === t);
   }
@@ -1732,5 +1785,6 @@ function $(n) {
   return n.replaceAll(" ", "_").replaceAll(":", "_").replaceAll(".", "_");
 }
 export {
-  B as default
+  B as default,
+  d as dateUtils
 };

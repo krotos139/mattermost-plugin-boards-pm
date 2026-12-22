@@ -7,18 +7,55 @@
 // the bars; "Linked by" picks the task / multiTask property whose value
 // lists the children of the parent task — those are what cascade when a
 // parent is dragged. "Progress by" picks a number property (0-100) used
-// for the in-bar progress fill.
+// for the in-bar progress fill. "Milestones" picks a task / multiTask
+// property: a card pointing at another card in the view is drawn on that
+// card's row instead of as its own row — a diamond for a single day, a
+// segment for a multi-day range (ganttMilestones.ts groups,
+// ganttOverlay.ts draws). The scale picked in frappe's mode
+// <select> is saved in `ganttViewMode`; unset, it follows the date span.
 
 import React, {useCallback, useEffect, useMemo, useRef, useState} from 'react'
 import {useIntl} from 'react-intl'
+
+import {DatePropertyType} from '../../properties/types'
+import mutator from '../../mutator'
+import {Board, IPropertyTemplate} from '../../blocks/board'
+import {BoardView, createBoardView, ISortOption} from '../../blocks/boardView'
+import {Card} from '../../blocks/card'
+import {DateProperty} from '../../properties/date/date'
+import propsRegistry from '../../properties'
+import {Constants, Permission} from '../../constants'
+import {useHasCurrentBoardPermissions} from '../../hooks/permissions'
+import {useAppDispatch, useAppSelector} from '../../store/hooks'
+import {updateView} from '../../store/views'
+import {getBoardUsers} from '../../store/users'
+import {sortCards} from '../../store/cards'
+import {getLastCommentByCard} from '../../store/comments'
+import {IUser} from '../../user'
+import SortDownIcon from '../../widgets/icons/sortDown'
+import SortUpIcon from '../../widgets/icons/sortUp'
+import PropertyValueElement from '../propertyValueElement'
 
 // Pull frappe-gantt from a vendored ESM bundle inside the project rather
 // than the npm package — the published package's `exports` map confuses
 // webpack interop in the Mattermost plugin host. See frappe-gantt.vendor.js
 // for full context.
 import GanttImport, {GanttTask} from './frappe-gantt.vendor.js'
+import GanttMiniMap, {GANTT_RENDERED_EVENT} from './ganttMiniMap'
+import {buildMilestoneLayout, MilestoneLayout} from './ganttMilestones'
+import {aggregateMilestoneValues, isEmptyPropertyValue, nextGanttSort, PanelAggregate} from './ganttPanel'
+import {
+    drawMilestoneLayer,
+    GanttInstance,
+    holidaysForViewMode,
+    MilestoneMarkerSpec,
+    scrollGanttToToday,
+    switchGanttViewMode,
+} from './ganttOverlay'
+import {autoGanttViewModeForTasks, GanttViewModeName, isGanttViewMode, parseGanttDate} from './ganttViewMode'
 
 import './frappe-gantt.vendor.css'
+import './ganttView.scss'
 
 type GanttCtorType = new (
     wrapper: HTMLElement | string,
@@ -39,24 +76,6 @@ function resolveGanttCtor(): GanttCtorType | null {
     return null
 }
 
-import {DatePropertyType} from '../../properties/types'
-import mutator from '../../mutator'
-import {Board, IPropertyTemplate} from '../../blocks/board'
-import {BoardView, createBoardView} from '../../blocks/boardView'
-import {Card} from '../../blocks/card'
-import {DateProperty} from '../../properties/date/date'
-import propsRegistry from '../../properties'
-import {Constants} from '../../constants'
-import {useAppDispatch, useAppSelector} from '../../store/hooks'
-import {updateView} from '../../store/views'
-import {getBoardUsers} from '../../store/users'
-import {IUser} from '../../user'
-import PropertyValueElement from '../propertyValueElement'
-
-import GanttMiniMap from './ganttMiniMap'
-
-import './ganttView.scss'
-
 // Frappe-gantt layout constants — kept in sync with `defaults.js` in the
 // vendored bundle. We read them here so the side panel rows can align
 // pixel-perfectly with the SVG bars without monkey-patching frappe's CSS.
@@ -71,6 +90,7 @@ const ROW_HEIGHT = FRAPPE_BAR_HEIGHT + FRAPPE_PADDING
 // stored in `activeView.fields.columnWidths`, the same place the Table view
 // stores it, so unsetting / hiding a property keeps the user's prior choice.
 const DEFAULT_SIDE_COLUMN_WIDTH = 150
+const DEFAULT_TITLE_COLUMN_WIDTH = 200
 const MIN_SIDE_COLUMN_WIDTH = 60
 
 type Props = {
@@ -137,11 +157,11 @@ const formatYMD = (d: Date): string => {
 }
 
 // Pull a list of card IDs out of a single card's task / multiTask property.
-// In the new "Linked by" semantics this is the list of *children* of the
-// card — the cards that should shift when this one is dragged, and the
-// cards that should be drawn with this one as their predecessor on the
-// gantt.
-function readChildIds(card: Card, prop?: IPropertyTemplate): string[] {
+// For "Linked by" this is the list of *children* of the card — the cards
+// that should shift when this one is dragged, and the cards that should be
+// drawn with this one as their predecessor on the gantt. For "Milestones"
+// it is the list of cards this one is a milestone of.
+function readTaskIds(card: Card, prop?: IPropertyTemplate): string[] {
     if (!prop) {
         return []
     }
@@ -266,11 +286,12 @@ function readProgress(card: Card, prop?: IPropertyTemplate): number {
 }
 
 const GanttView = (props: Props): JSX.Element|null => {
-    const {board, cards, activeView, dateDisplayProperty, readonly, showCard} = props
+    const {board, activeView, dateDisplayProperty, readonly, showCard} = props
     const intl = useIntl()
+    const untitledLabel = intl.formatMessage({id: 'CalendarCard.untitled', defaultMessage: 'Untitled'})
     const dispatch = useAppDispatch()
     const containerRef = useRef<HTMLDivElement | null>(null)
-    const ganttRef = useRef<InstanceType<typeof GanttImport> | null>(null)
+    const ganttRef = useRef<GanttInstance | null>(null)
     // Inner element of the side panel that we shift programmatically to
     // mirror the chart's vertical scroll (bars and side rows must stay
     // aligned even when the user scrolls down past the viewport).
@@ -289,9 +310,32 @@ const GanttView = (props: Props): JSX.Element|null => {
     // level mouseup listener captured below picks up new dependencies
     // (cards, linkedBy, etc.) without being torn down.
     const commitDragChangeRef = useRef<(taskId: string, start: Date, end: Date) => void>(() => {})
+    // Per-task `start|end|name|progress|class` last pushed into the chart, so the
+    // incremental path only refreshes bars whose data changed (each frappe
+    // `bar.refresh()` rebuilds the bar and re-binds its listeners).
+    const syncedTasksRef = useRef<Map<string, string>>(new Map())
+    // Scale currently on screen, per view. Rebuilds (data / property
+    // changes) reuse it instead of resetting; it also holds the user's pick
+    // on read-only boards, where it isn't saved to the view.
+    const shownViewModeRef = useRef<{viewId: string, mode: GanttViewModeName} | null>(null)
+    // Handlers refreshed every render and read by listeners / frappe
+    // callbacks bound at chart-build time.
+    const onViewModePickedRef = useRef<(mode: string) => void>(() => {})
+    const drawMilestonesRef = useRef<(gantt: GanttInstance) => void>(() => {})
+    // Marker key the milestone layer was last drawn for.
+    const drawnMarkersKeyRef = useRef<string | null>(null)
+    const milestonePopupHtmlRef = useRef<(cardId: string) => string>(() => '')
+    const parentMilestonesHtmlRef = useRef<(parentId: string) => string>(() => '')
+    const clearHoverRowRef = useRef<() => void>(() => {})
+    // `boardId/viewId` the chart last scrolled to today for.
+    const initialScrollKeyRef = useRef('')
 
     const isEditable = !readonly && Boolean(dateDisplayProperty) &&
         !propsRegistry.get(dateDisplayProperty!.type).isReadOnly
+    // Saving view settings needs the same permission the server checks for
+    // patching the view block.
+    const canManageCards = useHasCurrentBoardPermissions([Permission.ManageBoardCards])
+    const canSaveViewSettings = !readonly && canManageCards
 
     const linkedByProperty = useMemo<IPropertyTemplate | undefined>(() => {
         const id = activeView.fields.linkedByPropertyId
@@ -317,7 +361,30 @@ const GanttView = (props: Props): JSX.Element|null => {
         return board.cardProperties.find((p) => p.id === id)
     }, [board.cardProperties, activeView.fields.colorPropertyId])
 
+    const milestoneOfProperty = useMemo<IPropertyTemplate | undefined>(() => {
+        const id = activeView.fields.milestoneOfPropertyId
+        if (!id) {
+            return undefined
+        }
+        return board.cardProperties.find((p) => p.id === id && (p.type === 'task' || p.type === 'multiTask'))
+    }, [board.cardProperties, activeView.fields.milestoneOfPropertyId])
+
     const boardUsers = useAppSelector<{[id: string]: IUser}>(getBoardUsers)
+    const lastCommentByCard = useAppSelector(getLastCommentByCard)
+
+    // Header-click sort. Saved to the view's sortOptions when the user may
+    // edit it (the store then hands us sorted cards); otherwise kept here and
+    // applied locally with the store's own comparator.
+    const [localSort, setLocalSort] = useState<ISortOption | null>(null)
+    const viewSortOptions = activeView.fields.sortOptions
+    const currentSort: ISortOption | undefined = (!canSaveViewSettings && localSort) || viewSortOptions[viewSortOptions.length - 1]
+    const cards = useMemo<Card[]>(() => {
+        if (canSaveViewSettings || !localSort) {
+            return props.cards
+        }
+        const view = {...activeView, fields: {...activeView.fields, sortOptions: [localSort]}}
+        return sortCards(props.cards.slice(), lastCommentByCard, board, view, boardUsers)
+    }, [props.cards, canSaveViewSettings, localSort, activeView, lastCommentByCard, board, boardUsers])
 
     // Refs that track the latest cards / users / showCard handler so the
     // popup_func closure (created at chart-build time) always reads fresh
@@ -334,10 +401,16 @@ const GanttView = (props: Props): JSX.Element|null => {
     // dispatched view update doesn't have to land before the next paint —
     // the cell renders the in-flight width directly.
     const [liveColumnWidths, setLiveColumnWidths] = useState<Record<string, number>>({})
+    // Set while a column resize is in progress (and for the click that
+    // follows its pointerup) so the header's click-to-sort ignores it.
+    const resizingRef = useRef(false)
 
     const getStoredColumnWidth = useCallback((id: string): number => {
         const stored = activeView.fields.columnWidths?.[id]
-        return stored && stored > 0 ? stored : DEFAULT_SIDE_COLUMN_WIDTH
+        if (stored && stored > 0) {
+            return stored
+        }
+        return id === Constants.titleColumnId ? DEFAULT_TITLE_COLUMN_WIDTH : DEFAULT_SIDE_COLUMN_WIDTH
     }, [activeView.fields.columnWidths])
 
     const getEffectiveColumnWidth = useCallback((id: string): number => {
@@ -352,6 +425,7 @@ const GanttView = (props: Props): JSX.Element|null => {
         }
         event.preventDefault()
         event.stopPropagation()
+        resizingRef.current = true
 
         const startX = event.clientX
         const startWidth = getEffectiveColumnWidth(columnId)
@@ -367,8 +441,16 @@ const GanttView = (props: Props): JSX.Element|null => {
             document.removeEventListener('pointerup', onPointerUp)
             document.removeEventListener('pointercancel', onPointerUp)
             document.body.style.userSelect = ''
+            window.setTimeout(() => {
+                resizingRef.current = false
+            }, 0)
 
             const finalWidth = computeWidth(ev.clientX)
+            if (!canSaveViewSettings) {
+                // Read-only: keep the width for this session only.
+                setLiveColumnWidths((prev) => ({...prev, [columnId]: finalWidth}))
+                return
+            }
             const previousStored = activeView.fields.columnWidths?.[columnId] ?? 0
             // Drop the live override before dispatching so the cell falls back
             // to the stored value once the view update lands.
@@ -396,11 +478,11 @@ const GanttView = (props: Props): JSX.Element|null => {
         document.addEventListener('pointercancel', onPointerUp)
         // Suppress accidental text selection while dragging.
         document.body.style.userSelect = 'none'
-    }, [activeView, board.id, dispatch, getEffectiveColumnWidth])
+    }, [activeView, board.id, dispatch, getEffectiveColumnWidth, canSaveViewSettings])
 
-    // Visible properties from the view config, minus the title (the bar
-    // already shows the title) and the synthetic badges column (no card
-    // representation). These drive the rendered side panel columns.
+    // Visible properties from the view config, minus the title (drawn as the
+    // panel's Name column when it is in visiblePropertyIds) and the
+    // synthetic badges column (no card representation).
     const sidePropertyTemplates = useMemo<IPropertyTemplate[]>(() => {
         const ids = activeView.fields.visiblePropertyIds
         if (!ids || ids.length === 0) {
@@ -412,12 +494,38 @@ const GanttView = (props: Props): JSX.Element|null => {
             .filter((t): t is IPropertyTemplate => Boolean(t))
     }, [board.cardProperties, activeView.fields.visiblePropertyIds])
 
+    // Which cards are milestones of which row (see ganttMilestones.ts).
+    // Null when "Milestones" is unset, leaving every card a row.
+    const milestoneLayout = useMemo<MilestoneLayout | null>(() => {
+        if (!milestoneOfProperty || !dateDisplayProperty) {
+            return null
+        }
+        const dateProp = propsRegistry.get(dateDisplayProperty.type)
+        if (!(dateProp instanceof DatePropertyType)) {
+            return null
+        }
+        return buildMilestoneLayout(cards.map((card) => {
+            const raw = card.fields.properties[dateDisplayProperty.id]
+            const dateFrom = dateProp.getDateFrom(raw, card)
+            const dateTo = dateFrom ? dateProp.getDateTo(raw, card) : undefined
+            return {
+                id: card.id,
+                parentIds: readTaskIds(card, milestoneOfProperty),
+                hasOwnDate: Boolean(dateFrom),
+                start: dateFrom?.getTime(),
+                end: dateTo?.getTime(),
+            }
+        }))
+    }, [cards, milestoneOfProperty, dateDisplayProperty])
+
     // Tasks fed to frappe-gantt: every card with a usable start date for the
-    // Display-by property. The dependency edges come from inverting the
-    // Linked-by relation: each parent card's `linkedBy` field lists its
-    // children, which translates to "child.dependencies = [..., parent.id]"
-    // in frappe-gantt's vocabulary. We restrict to ids visible on the chart
-    // so we don't draw arrows pointing at off-chart cards.
+    // Display-by property, minus cards drawn as milestones on another row;
+    // a row without its own date spans its milestones. The dependency edges
+    // come from inverting the Linked-by relation: each parent card's
+    // `linkedBy` field lists its children, which translates to
+    // "child.dependencies = [..., parent.id]" in frappe-gantt's vocabulary.
+    // We restrict to ids visible on the chart so we don't draw arrows
+    // pointing at off-chart cards (milestone cards included).
     const ganttTasks = useMemo<GanttTask[]>(() => {
         if (!dateDisplayProperty) {
             return []
@@ -429,12 +537,21 @@ const GanttView = (props: Props): JSX.Element|null => {
 
         const built: GanttTask[] = []
         for (const card of cards) {
-            const raw = card.fields.properties[dateDisplayProperty.id]
-            const dateFrom = dateProp.getDateFrom(raw, card)
-            if (!dateFrom) {
+            if (milestoneLayout?.hiddenIds.has(card.id)) {
                 continue
             }
-            const dateTo = dateProp.getDateTo(raw, card) || new Date(dateFrom)
+            const raw = card.fields.properties[dateDisplayProperty.id]
+            let dateFrom = dateProp.getDateFrom(raw, card)
+            let dateTo = dateFrom ? dateProp.getDateTo(raw, card) : undefined
+            if (!dateFrom) {
+                const span = milestoneLayout?.derivedSpans.get(card.id)
+                if (!span) {
+                    continue
+                }
+                dateFrom = new Date(span.start)
+                dateTo = new Date(span.end)
+            }
+            dateTo = dateTo || new Date(dateFrom)
             const icon = card.fields?.icon
             const baseTitle = card.title || intl.formatMessage({id: 'CalendarCard.untitled', defaultMessage: 'Untitled'})
             built.push({
@@ -457,7 +574,7 @@ const GanttView = (props: Props): JSX.Element|null => {
             if (!inChart.has(card.id)) {
                 continue
             }
-            for (const childId of readChildIds(card, linkedByProperty)) {
+            for (const childId of readTaskIds(card, linkedByProperty)) {
                 if (!inChart.has(childId) || childId === card.id) {
                     continue
                 }
@@ -470,15 +587,60 @@ const GanttView = (props: Props): JSX.Element|null => {
             ...t,
             dependencies: (parentsByChild.get(t.id) || []).join(','),
         }))
-    }, [cards, dateDisplayProperty, linkedByProperty, progressProperty, colorProperty, intl])
+    }, [cards, dateDisplayProperty, linkedByProperty, progressProperty, colorProperty, milestoneLayout, intl])
+
+    // Diamonds and segments to draw, resolved to colour classes and the
+    // dates the overlay positions them at.
+    const milestoneMarkers = useMemo<MilestoneMarkerSpec[]>(() => {
+        if (!milestoneLayout) {
+            return []
+        }
+        const cardsById = new Map<string, Card>(cards.map((c) => [c.id, c]))
+        const specs: MilestoneMarkerSpec[] = []
+        milestoneLayout.markersByParent.forEach((list) => {
+            for (const m of list) {
+                const child = cardsById.get(m.cardId)
+                if (!child) {
+                    continue
+                }
+                const s = new Date(m.start)
+                const e = new Date(m.end)
+                const isSegment = m.kind === 'segment'
+                specs.push({
+                    cardId: m.cardId,
+                    parentId: m.parentId,
+                    kind: m.kind,
+                    start: new Date(s.getFullYear(), s.getMonth(), s.getDate(), isSegment ? 0 : 12),
+                    end: isSegment ? new Date(e.getFullYear(), e.getMonth(), e.getDate() + 1) : new Date(s.getFullYear(), s.getMonth(), s.getDate(), 12),
+                    colorClass: resolveBarColorClass(child, colorProperty),
+                    label: isSegment ? child.title || untitledLabel : '',
+                })
+            }
+        })
+        return specs
+    }, [milestoneLayout, cards, colorProperty, untitledLabel])
+
+    // Content signature of the markers: unrelated card edits yield a new
+    // array but the same key, so the layer isn't redrawn for them.
+    const milestoneMarkersKey = useMemo(() => milestoneMarkers.map((m) => (
+        `${m.cardId}|${m.parentId}|${m.kind}|${m.start.getTime()}|${m.end.getTime()}|${m.colorClass}|${m.label}`
+    )).join(';'), [milestoneMarkers])
+
+    // Scale: the one on screen for this view (kept across rebuilds), else
+    // the saved one, else derived from the date span of the rows.
+    const savedViewMode = isGanttViewMode(activeView.fields.ganttViewMode) ? activeView.fields.ganttViewMode : undefined
+    const autoViewMode = useMemo(() => autoGanttViewModeForTasks(ganttTasks), [ganttTasks])
+    const autoViewModeRef = useRef<GanttViewModeName>(autoViewMode)
+    autoViewModeRef.current = autoViewMode
 
     // Signature that captures everything frappe-gantt needs a full rebuild
     // for: which cards are visible, in what order, and which arrows connect
-    // them. Changes in start/end dates / progress do NOT change the
-    // signature, so the common case (drag-to-reschedule) avoids a teardown
-    // + rebuild — that was the source of the on-drag flicker.
+    // them. Changes in start/end dates / progress / colour do NOT change
+    // the signature, so the common cases (drag-to-reschedule, editing a
+    // value in the side panel) avoid a teardown + rebuild — that was the
+    // source of the on-drag flicker.
     const structuralSignature = useMemo(() => (
-        ganttTasks.map((t) => `${t.id}@${t.dependencies || ''}#${t.custom_class || ''}`).join(';')
+        ganttTasks.map((t) => `${t.id}@${t.dependencies || ''}`).join(';')
     ), [ganttTasks])
 
     // Full structural rebuild. Triggered by signature change or by switching
@@ -514,17 +676,36 @@ const GanttView = (props: Props): JSX.Element|null => {
 
         el.innerHTML = ''
 
+        const shown = shownViewModeRef.current
+        const viewMode: GanttViewModeName = (shown && shown.viewId === activeView.id) ? shown.mode : (savedViewMode || autoViewMode)
+        shownViewModeRef.current = {viewId: activeView.id, mode: viewMode}
+
         const gantt = new Ctor(el, ganttTasks, {
-            view_mode: 'Day',
+            view_mode: viewMode,
             view_mode_select: true,
             today_button: true,
             readonly: !isEditable,
             readonly_progress: true,
             infinite_padding: true,
-            // Honour the previous viewport on rebuild — `today` only
-            // applies on the very first mount.
-            scroll_to: builtSignatureRef.current ? '' : 'today',
-            popup: ({task, add_action}) => {
+            holidays: holidaysForViewMode(viewMode),
+            // No scroll from frappe: its smooth 'today' scroll at
+            // construction gets cancelled in the plugin host. The first
+            // display of a view scrolls to today (effect below); rebuilds
+            // restore the previous viewport.
+            scroll_to: '',
+            // Runs after every frappe render (this constructor included):
+            // `render()` wipes the SVG, so redraw the milestone layer, and
+            // tell the minimap to re-read bars (scale switches and padding
+            // extensions re-render in place).
+            on_render: (g) => {
+                clearHoverRowRef.current()
+                drawMilestonesRef.current(g)
+                el.dispatchEvent(new CustomEvent(GANTT_RENDERED_EVENT))
+            },
+            popup: ({task, add_action: addAction}) => {
+                if (isMilestonePopupTask(task)) {
+                    return milestonePopupHtmlRef.current(task.id)
+                }
                 const liveCards = cardsRef.current
                 const liveUsers = boardUsersRef.current
                 const card = liveCards.find((c) => c.id === task.id)
@@ -554,7 +735,7 @@ const GanttView = (props: Props): JSX.Element|null => {
                     )
                 }
 
-                add_action(
+                addAction(
                     intl.formatMessage({id: 'GanttView.popup-open', defaultMessage: 'Open task'}),
                     () => showCardRef.current(task.id),
                 )
@@ -563,6 +744,7 @@ const GanttView = (props: Props): JSX.Element|null => {
                     `<div class="GanttPopup">` +
                     `<div class="GanttPopup__title">${titleHtml}</div>` +
                     (rows.length > 0 ? `<div class="GanttPopup__rows">${rows.join('')}</div>` : '') +
+                    parentMilestonesHtmlRef.current(task.id) +
                     `</div>`
                 )
             },
@@ -582,29 +764,50 @@ const GanttView = (props: Props): JSX.Element|null => {
         })
         ganttRef.current = gantt
         builtSignatureRef.current = structuralSignature
+        syncedTasksRef.current = new Map(ganttTasks.map((t) => [t.id, taskSyncKey(t)]))
+
+        // frappe's mode <select> would call `change_view_mode(mode, true)`,
+        // which keeps the old scale's date range and pixel offset. Catch
+        // the change in the capture phase (before frappe's own listener on
+        // the <select>) and switch / persist it ourselves.
+        const onSelectChange = (e: Event) => {
+            const target = e.target
+            if (!(target instanceof HTMLSelectElement) || !target.classList.contains('viewmode-select')) {
+                return
+            }
+            e.stopPropagation()
+            onViewModePickedRef.current(target.value)
+        }
+        el.addEventListener('change', onSelectChange, true)
 
         // Restore scroll on the freshly built inner container.
         const newInner = el.querySelector('.gantt-container') as HTMLElement | null
-        if (newInner && (prevScrollLeft || prevScrollTop)) {
+        if (newInner && prevInner) {
             newInner.scrollLeft = prevScrollLeft
             newInner.scrollTop = prevScrollTop
         }
         // After scroll is restored, mirror it onto the side panel so the
         // first paint already aligns.
         if (newInner && sidePanelInnerRef.current) {
-            sidePanelInnerRef.current.style.transform = `translateY(${-(newInner.scrollTop || 0)}px)`
+            sidePanelInnerRef.current.style.top = `${-(newInner.scrollTop || 0)}px`
         }
 
         return () => {
+            el.removeEventListener('change', onSelectChange, true)
             ganttRef.current = null
             el.innerHTML = ''
             builtSignatureRef.current = ''
         }
-        // eslint-disable-next-line react-hooks/exhaustive-deps
+        // Deps are intentionally structural only: data-only changes go
+        // through the incremental path below, the scale through
+        // switchGanttViewMode.
     }, [structuralSignature, isEditable, dateDisplayProperty?.id, linkedByProperty?.id])
 
     // Incremental data sync — applies date / name / progress updates to
-    // bars in the already-mounted chart without a full rebuild.
+    // bars in the already-mounted chart without a full rebuild. Only bars
+    // whose data changed are touched; `_start` / `_end` are passed along
+    // because frappe's `bar.refresh()` keeps the cached ones otherwise and
+    // the bar wouldn't move.
     useEffect(() => {
         const gantt = ganttRef.current
         if (!gantt) {
@@ -613,7 +816,9 @@ const GanttView = (props: Props): JSX.Element|null => {
         if (structuralSignature !== builtSignatureRef.current) {
             return
         }
+        const synced = syncedTasksRef.current
         const draggingId = pendingDragRef.current?.taskId
+        let refreshed = false
         for (const t of ganttTasks) {
             // Don't refresh the bar that's currently being dragged —
             // bar.refresh() rebuilds the SVG group and detaches the live
@@ -621,19 +826,298 @@ const GanttView = (props: Props): JSX.Element|null => {
             if (draggingId && t.id === draggingId) {
                 continue
             }
+            const key = taskSyncKey(t)
+            if (synced.get(t.id) === key) {
+                continue
+            }
+            const start = parseGanttDate(t.start)
+            const end = parseGanttDate(t.end)
+            if (!start || !end) {
+                continue
+            }
             try {
-                gantt.update_task(t.id, {start: t.start, end: t.end, name: t.name, progress: t.progress})
+                // frappe's refresh only *adds* custom_class, so drop the
+                // previous Color-by class first.
+                const group = gantt.get_bar(t.id)?.group
+                if (group) {
+                    Array.from(group.classList).filter((c) => c.startsWith('gantt-bar-color-')).forEach((c) => group.classList.remove(c))
+                }
+                gantt.update_task(t.id, {
+                    start: t.start,
+                    end: t.end,
+                    name: t.name,
+                    progress: t.progress,
+                    custom_class: t.custom_class,
+                    _start: start,
+                    // frappe's end is exclusive: midnight after the last day.
+                    _end: new Date(end.getFullYear(), end.getMonth(), end.getDate() + 1),
+                })
+                gantt.get_bar(t.id)?.update_arrow_position()
+                synced.set(t.id, key)
+                refreshed = true
             } catch {
                 // update_task throws on unknown ids; the next structural
                 // rebuild will reconcile.
             }
         }
-    }, [ganttTasks, structuralSignature])
+
+        // Milestones: redraw when their data changed, or when a refreshed
+        // bar came back with its title re-centred over a segment band.
+        // Full renders (rebuild, scale switch, padding extension) redraw
+        // via `on_render`.
+        if (refreshed || drawnMarkersKeyRef.current !== milestoneMarkersKey) {
+            drawMilestonesRef.current(gantt)
+        }
+        if (refreshed) {
+            // Let the minimap re-read moved / recoloured bars.
+            containerRef.current?.dispatchEvent(new CustomEvent(GANTT_RENDERED_EVENT))
+        }
+    }, [ganttTasks, structuralSignature, milestoneMarkersKey])
+
+    // Follow the saved scale when it changes from outside the chart (undo,
+    // another client, switching to another Timeline view). Our own pick
+    // round-trips as a no-op because the chart already shows it.
+    useEffect(() => {
+        const gantt = ganttRef.current
+        if (!gantt) {
+            return
+        }
+        const target = savedViewMode || autoViewModeRef.current
+        const shown = shownViewModeRef.current
+        if (shown && shown.viewId === activeView.id && shown.mode === target) {
+            return
+        }
+        shownViewModeRef.current = {viewId: activeView.id, mode: target}
+        switchGanttViewMode(gantt, target)
+    }, [activeView.id, savedViewMode])
+
+    // First display of a board / view starts at today, in whatever scale it
+    // opens with. Applied instantly and re-applied on resizes for 1.5s while
+    // the layout settles (or until the user scrolls / clicks the chart).
+    useEffect(() => {
+        const gantt = ganttRef.current
+        const key = `${board.id}/${activeView.id}`
+        if (!gantt || initialScrollKeyRef.current === key) {
+            return undefined
+        }
+        const scroller = gantt.$container
+        let settleTimer: number | undefined
+        let ro: ResizeObserver | null = null
+        const stop = () => {
+            ro?.disconnect()
+            scroller.removeEventListener('wheel', stop)
+            scroller.removeEventListener('pointerdown', stop)
+            scroller.removeEventListener('keydown', stop)
+        }
+        const apply = () => {
+            if (scroller.clientWidth === 0) {
+                return
+            }
+            scrollGanttToToday(gantt)
+            // Marked only once it really scrolled, so a chart first built
+            // while hidden (zero width) still gets it on a later pass.
+            initialScrollKeyRef.current = key
+            if (settleTimer === undefined) {
+                settleTimer = window.setTimeout(stop, 1500)
+            }
+        }
+        apply()
+        ro = new ResizeObserver(apply)
+        ro.observe(scroller)
+        scroller.addEventListener('wheel', stop, {passive: true})
+        scroller.addEventListener('pointerdown', stop)
+        scroller.addEventListener('keydown', stop)
+        return () => {
+            stop()
+            if (settleTimer !== undefined) {
+                clearTimeout(settleTimer)
+            }
+        }
+    }, [board.id, activeView.id, structuralSignature])
+
+    // Scale picked in frappe's <select>: switch in place (no rebuild) and
+    // save it to the view when the user may edit it.
+    onViewModePickedRef.current = (value: string) => {
+        if (!isGanttViewMode(value)) {
+            return
+        }
+        const gantt = ganttRef.current
+        if (gantt) {
+            switchGanttViewMode(gantt, value)
+        }
+        shownViewModeRef.current = {viewId: activeView.id, mode: value}
+        if (canSaveViewSettings && value !== activeView.fields.ganttViewMode) {
+            mutator.changeViewGanttViewMode(activeView.boardId, activeView.id, activeView.fields.ganttViewMode, value)
+        }
+    }
+
+    drawMilestonesRef.current = (gantt: GanttInstance) => {
+        drawnMarkersKeyRef.current = milestoneMarkersKey
+        drawMilestoneLayer(gantt, milestoneMarkers, {
+            onEnter: (marker, anchor, target) => {
+                const task: MilestonePopupTask = {id: marker.cardId, name: '', start: '', end: '', milestoneOf: marker.parentId}
+                gantt.show_popup({x: anchor.x, y: anchor.y, task, target})
+            },
+            onLeave: () => gantt.hide_popup(),
+            onClick: (marker) => {
+                gantt.hide_popup()
+                showCardRef.current(marker.cardId)
+            },
+        })
+    }
+
+    // Hover popup of a milestone diamond / segment: title, date (range) and
+    // the view's visible properties.
+    milestonePopupHtmlRef.current = (cardId: string): string => {
+        const card = cards.find((c) => c.id === cardId)
+        if (!card) {
+            return ''
+        }
+        const cardsById = new Map<string, Card>(cards.map((c) => [c.id, c]))
+        const templates = dateDisplayProperty ? [dateDisplayProperty, ...sidePropertyTemplates.filter((p) => p.id !== dateDisplayProperty.id)] : sidePropertyTemplates
+        const rows: string[] = []
+        for (const template of templates) {
+            const text = formatPopupValue(card.fields.properties[template.id], template, cardsById, boardUsers)
+            if (text) {
+                rows.push(popupRowHtml(escapeHtml(template.name), escapeHtml(text)))
+            }
+        }
+        return (
+            `<div class="GanttPopup">` +
+            `<div class="GanttPopup__title">${cardTitleHtml(card, untitledLabel)}</div>` +
+            (rows.length > 0 ? `<div class="GanttPopup__rows">${rows.join('')}</div>` : '') +
+            `</div>`
+        )
+    }
+
+    // Milestones section of a row's popup, in date order: date (or range
+    // for a segment), colour swatch, title and the Color-by value.
+    parentMilestonesHtmlRef.current = (parentId: string): string => {
+        const markers = milestoneLayout?.markersByParent.get(parentId)
+        if (!markers || markers.length === 0) {
+            return ''
+        }
+        const cardsById = new Map<string, Card>(cards.map((c) => [c.id, c]))
+        const rows: string[] = []
+        for (const m of markers) {
+            const child = cardsById.get(m.cardId)
+            if (!child) {
+                continue
+            }
+            const colorClass = resolveBarColorClass(child, colorProperty)
+            const colorText = colorProperty ? formatPopupValue(child.fields.properties[colorProperty.id], colorProperty, cardsById, boardUsers) : ''
+            const value =
+                `<span class="GanttPopup__swatch${colorClass ? ' ' + colorClass : ''}"></span>` +
+                cardTitleHtml(child, untitledLabel) +
+                (colorText ? ` <span class="GanttPopup__muted">· ${escapeHtml(colorText)}</span>` : '')
+            const when = m.kind === 'segment' ?
+                `${new Date(m.start).toLocaleDateString()} → ${new Date(m.end).toLocaleDateString()}` :
+                new Date(m.start).toLocaleDateString()
+            rows.push(popupRowHtml(escapeHtml(when), value))
+        }
+        if (rows.length === 0) {
+            return ''
+        }
+        return (
+            `<div class="GanttPopup__section">${escapeHtml(intl.formatMessage({id: 'GanttView.popup-milestones', defaultMessage: 'Milestones'}))}</div>` +
+            `<div class="GanttPopup__rows">${rows.join('')}</div>`
+        )
+    }
+
+    // ---- Side panel: Name + visible properties, editable like the Table ----
+
+    const titleColumnVisible = activeView.fields.visiblePropertyIds.includes(Constants.titleColumnId)
+    const showSidePanel = titleColumnVisible || sidePropertyTemplates.length > 0
+    const hasRows = ganttTasks.length > 0
+
+    // Same rule as the Table view's cells.
+    const canEditCells = canSaveViewSettings
+
+    // Read-only aggregates for a parent row's empty properties, from the
+    // cards drawn on it as milestones (number → sum, date → range).
+    const panelAggregates = useMemo(() => {
+        const out = new Map<string, Map<string, PanelAggregate>>()
+        if (!milestoneLayout || sidePropertyTemplates.length === 0) {
+            return out
+        }
+        const byId = new Map<string, Card>(cards.map((c) => [c.id, c]))
+        milestoneLayout.membersByParent.forEach((members, parentId) => {
+            const parent = byId.get(parentId)
+            if (!parent) {
+                return
+            }
+            const perProperty = new Map<string, PanelAggregate>()
+            for (const p of sidePropertyTemplates) {
+                if (!isEmptyPropertyValue(parent.fields.properties[p.id])) {
+                    continue
+                }
+                const aggregate = aggregateMilestoneValues(p.type, members.map((id) => byId.get(id)?.fields.properties[p.id]))
+                if (aggregate) {
+                    perProperty.set(p.id, aggregate)
+                }
+            }
+            if (perProperty.size > 0) {
+                out.set(parentId, perProperty)
+            }
+        })
+        return out
+    }, [milestoneLayout, sidePropertyTemplates, cards])
+
+    // Row hover mirrored between the panel and the chart. Classes are
+    // toggled directly: React state would re-render every cell per move.
+    const hoverRowRef = useRef(-1)
+    const rowCountRef = useRef(0)
+    rowCountRef.current = ganttTasks.length
+    const setHoverRow = useCallback((index: number) => {
+        const prev = hoverRowRef.current
+        if (prev === index) {
+            return
+        }
+        hoverRowRef.current = index
+        const panel = sidePanelInnerRef.current
+        const chartRows = containerRef.current?.querySelectorAll('.gantt .grid .grid-row')
+        if (prev >= 0) {
+            panel?.querySelector(`[data-row-index="${prev}"]`)?.classList.remove('GanttContainer__props-row--hover')
+            chartRows?.[prev]?.classList.remove('gantt-row--hover')
+        }
+        if (index >= 0) {
+            panel?.querySelector(`[data-row-index="${index}"]`)?.classList.add('GanttContainer__props-row--hover')
+            chartRows?.[index]?.classList.add('gantt-row--hover')
+        }
+    }, [])
+    clearHoverRowRef.current = () => setHoverRow(-1)
+
+    // Chart side of the hover: row from the pointer's y.
+    useEffect(() => {
+        const el = containerRef.current
+        if (!el || !showSidePanel) {
+            return undefined
+        }
+        const onMove = (e: MouseEvent) => {
+            const gantt = ganttRef.current
+            if (!gantt || (e.target as Element | null)?.closest('.grid-header, .popup-wrapper')) {
+                setHoverRow(-1)
+                return
+            }
+            const y = e.clientY - gantt.$svg.getBoundingClientRect().top - gantt.config.header_height
+            const index = Math.floor(y / ROW_HEIGHT)
+            setHoverRow(y >= 0 && index < rowCountRef.current ? index : -1)
+        }
+        const onLeave = () => setHoverRow(-1)
+        el.addEventListener('mousemove', onMove)
+        el.addEventListener('mouseleave', onLeave)
+        return () => {
+            el.removeEventListener('mousemove', onMove)
+            el.removeEventListener('mouseleave', onLeave)
+        }
+    }, [showSidePanel, hasRows, setHoverRow])
 
     // Mirror the chart's vertical scroll onto the side panel so the rows
     // stay aligned with the bars when the user scrolls past the viewport.
     // Re-attaches after every rebuild because frappe-gantt creates a fresh
-    // `.gantt-container` element each time.
+    // `.gantt-container` element each time. Moves the rows with `top`, not
+    // a transform: a transformed ancestor would trap the cell editors'
+    // fixed-position dropdowns inside the panel's clip.
     useEffect(() => {
         const chartEl = containerRef.current
         const inner = chartEl?.querySelector('.gantt-container') as HTMLElement | null
@@ -642,13 +1126,13 @@ const GanttView = (props: Props): JSX.Element|null => {
             return undefined
         }
         const onScroll = () => {
-            panelInner.style.transform = `translateY(${-inner.scrollTop}px)`
+            panelInner.style.top = `${-inner.scrollTop}px`
         }
         // Apply once so initial position is right.
         onScroll()
         inner.addEventListener('scroll', onScroll, {passive: true})
         return () => inner.removeEventListener('scroll', onScroll)
-    }, [structuralSignature])
+    }, [structuralSignature, showSidePanel])
 
     // Kill text selection inside the chart entirely. CSS `user-select:
     // none` alone isn't enough — Firefox still selects SVG `<text>` on
@@ -691,7 +1175,7 @@ const GanttView = (props: Props): JSX.Element|null => {
         const deltaMs = draggedOldFrom ? start.getTime() - draggedOldFrom.getTime() : 0
 
         // Walk parent → children graph BFS-style. Linked-by names a
-        // card's children, so we descend through `readChildIds` of each
+        // card's children, so we descend through `readTaskIds` of each
         // visited card. The visited set guards against accidental cycles.
         const cascade: Card[] = []
         if (linkedByProperty && deltaMs !== 0) {
@@ -704,7 +1188,7 @@ const GanttView = (props: Props): JSX.Element|null => {
                 if (!curCard) {
                     continue
                 }
-                for (const childId of readChildIds(curCard, linkedByProperty)) {
+                for (const childId of readTaskIds(curCard, linkedByProperty)) {
                     if (visited.has(childId)) {
                         continue
                     }
@@ -823,8 +1307,56 @@ const GanttView = (props: Props): JSX.Element|null => {
         )
     }
 
-    const showSidePanel = sidePropertyTemplates.length > 0
     const cardsById = new Map<string, Card>(cards.map((c) => [c.id, c]))
+
+    // Header click sorts the rows by that column (again: reverse). Saved to
+    // the view when the user may edit it, else kept for this session.
+    const onHeaderClick = (e: React.MouseEvent, columnId: string) => {
+        if (resizingRef.current || (e.target as Element).closest('.GanttContainer__props-grip')) {
+            return
+        }
+        const next = nextGanttSort(currentSort, columnId)
+        if (canSaveViewSettings) {
+            mutator.changeViewSortOptions(activeView.boardId, activeView.id, activeView.fields.sortOptions, [next])
+        } else {
+            setLocalSort(next)
+        }
+    }
+
+    // A click on empty space in a panel row (anywhere on a read-only
+    // panel) brings that row's bar into view.
+    const onPanelRowClick = (e: React.MouseEvent<HTMLDivElement>, cardId: string) => {
+        const target = e.target as HTMLElement
+        const onEmptySpace = target === e.currentTarget ||
+            target.classList.contains('GanttContainer__props-cell') ||
+            Boolean(target.closest('.GanttContainer__props-aggregate'))
+        if (canEditCells && !onEmptySpace) {
+            return
+        }
+        const gantt = ganttRef.current
+        const bar = gantt?.get_bar(cardId)
+        if (gantt && bar) {
+            gantt.$container.scrollTo({left: Math.max(0, Number(bar.$bar.getAttribute('x')) - 40), behavior: 'smooth'})
+        }
+    }
+
+    const aggregateText = (a: PanelAggregate): string => {
+        if (a.kind === 'sum') {
+            return `Σ ${a.value.toLocaleString(undefined, {maximumFractionDigits: 2})}`
+        }
+        const from = new Date(a.start).toLocaleDateString()
+        const to = new Date(a.end).toLocaleDateString()
+        return from === to ? from : `${from} → ${to}`
+    }
+    const aggregateTitle = (a: PanelAggregate): string => (a.kind === 'sum' ?
+        intl.formatMessage({id: 'GanttView.sum-of-milestones', defaultMessage: 'Σ of {count} milestones'}, {count: a.count}) :
+        intl.formatMessage({id: 'GanttView.range-of-milestones', defaultMessage: 'Range of {count} milestones'}, {count: a.count}))
+
+    const nameLabel = intl.formatMessage({id: 'TableComponent.name', defaultMessage: 'Name'})
+    const columns: Array<{id: string, label: string}> = [
+        ...(titleColumnVisible ? [{id: Constants.titleColumnId, label: nameLabel}] : []),
+        ...sidePropertyTemplates.map((p) => ({id: p.id, label: p.name})),
+    ]
 
     return (
         <div className='GanttContainer'>
@@ -835,54 +1367,106 @@ const GanttView = (props: Props): JSX.Element|null => {
                             className='GanttContainer__props-header'
                             style={{height: FRAPPE_HEADER_HEIGHT}}
                         >
-                            {sidePropertyTemplates.map((p) => (
-                                <div
-                                    key={p.id}
-                                    className='GanttContainer__props-cell GanttContainer__props-cell--header'
-                                    style={{width: getEffectiveColumnWidth(p.id)}}
-                                    title={p.name}
-                                >
-                                    <span className='GanttContainer__props-cell-text'>{p.name}</span>
+                            {columns.map((col) => {
+                                const sorted = currentSort?.propertyId === col.id
+                                return (
                                     <div
-                                        className='GanttContainer__props-grip'
-                                        onPointerDown={(e) => startColumnResize(e, p.id)}
-                                        role='separator'
-                                        aria-label={intl.formatMessage({id: 'GanttView.resize-column', defaultMessage: 'Resize column'})}
-                                    />
-                                </div>
-                            ))}
+                                        key={col.id}
+                                        className={'GanttContainer__props-cell GanttContainer__props-cell--header' + (sorted ? ' GanttContainer__props-cell--sorted' : '')}
+                                        style={{width: getEffectiveColumnWidth(col.id)}}
+                                        title={col.label}
+                                        onClick={(e) => onHeaderClick(e, col.id)}
+                                    >
+                                        <span className='GanttContainer__props-cell-text'>{col.label}</span>
+                                        {sorted && (currentSort?.reversed ? <SortDownIcon/> : <SortUpIcon/>)}
+                                        <div
+                                            className='GanttContainer__props-grip'
+                                            onPointerDown={(e) => startColumnResize(e, col.id)}
+                                            role='separator'
+                                            aria-label={intl.formatMessage({id: 'GanttView.resize-column', defaultMessage: 'Resize column'})}
+                                        />
+                                    </div>
+                                )
+                            })}
                         </div>
-                        <div className='GanttContainer__props-body'>
+                        <div
+                            className='GanttContainer__props-body'
+                            onMouseOver={(e) => {
+                                const row = (e.target as Element).closest('[data-row-index]')
+                                setHoverRow(row ? Number(row.getAttribute('data-row-index')) : -1)
+                            }}
+                            onMouseLeave={() => setHoverRow(-1)}
+                        >
                             <div
                                 ref={sidePanelInnerRef}
                                 className='GanttContainer__props-body-inner'
                             >
-                                {ganttTasks.map((t) => {
+                                {ganttTasks.map((t, index) => {
                                     const card = cardsById.get(t.id)
                                     if (!card) {
                                         return null
                                     }
+                                    const fullTitle = `${card.fields?.icon ? card.fields.icon + ' ' : ''}${card.title || untitledLabel}`
+                                    const aggregates = panelAggregates.get(card.id)
                                     return (
                                         <div
                                             key={t.id}
                                             className='GanttContainer__props-row'
+                                            data-row-index={index}
                                             style={{height: ROW_HEIGHT}}
+                                            onClick={(e) => onPanelRowClick(e, t.id)}
                                         >
-                                            {sidePropertyTemplates.map((p) => (
+                                            {titleColumnVisible && (
                                                 <div
-                                                    key={p.id}
                                                     className='GanttContainer__props-cell'
-                                                    style={{width: getEffectiveColumnWidth(p.id)}}
+                                                    style={{width: getEffectiveColumnWidth(Constants.titleColumnId)}}
                                                 >
-                                                    <PropertyValueElement
-                                                        board={board}
-                                                        card={card}
-                                                        propertyTemplate={p}
-                                                        readOnly={true}
-                                                        showEmptyPlaceholder={false}
-                                                    />
+                                                    <span
+                                                        className='GanttContainer__props-name'
+                                                        role='button'
+                                                        tabIndex={0}
+                                                        title={fullTitle}
+                                                        onClick={(e) => {
+                                                            e.stopPropagation()
+                                                            showCard(card.id)
+                                                        }}
+                                                        onKeyDown={(e) => {
+                                                            if (e.key === 'Enter') {
+                                                                showCard(card.id)
+                                                            }
+                                                        }}
+                                                    >
+                                                        {fullTitle}
+                                                    </span>
                                                 </div>
-                                            ))}
+                                            )}
+                                            {sidePropertyTemplates.map((p) => {
+                                                const aggregate = aggregates?.get(p.id)
+                                                return (
+                                                    <div
+                                                        key={p.id}
+                                                        className='GanttContainer__props-cell'
+                                                        style={{width: getEffectiveColumnWidth(p.id)}}
+                                                    >
+                                                        {aggregate ? (
+                                                            <span
+                                                                className='GanttContainer__props-aggregate'
+                                                                title={aggregateTitle(aggregate)}
+                                                            >
+                                                                {aggregateText(aggregate)}
+                                                            </span>
+                                                        ) : (
+                                                            <PropertyValueElement
+                                                                board={board}
+                                                                card={card}
+                                                                propertyTemplate={p}
+                                                                readOnly={!canEditCells}
+                                                                showEmptyPlaceholder={false}
+                                                            />
+                                                        )}
+                                                    </div>
+                                                )
+                                            })}
                                         </div>
                                     )
                                 })}
@@ -906,6 +1490,34 @@ const GanttView = (props: Props): JSX.Element|null => {
             </div>
         </div>
     )
+}
+
+// Synthetic task handed to frappe's popup when a milestone diamond is
+// hovered — the diamond isn't a frappe task, but sharing the popup keeps
+// its positioning and styling.
+type MilestonePopupTask = GanttTask & {milestoneOf: string}
+
+function isMilestonePopupTask(task: GanttTask): task is MilestonePopupTask {
+    return typeof (task as Partial<MilestonePopupTask>).milestoneOf === 'string'
+}
+
+// What the incremental path compares to decide whether a bar needs a refresh.
+function taskSyncKey(t: GanttTask): string {
+    return `${t.start}|${t.end}|${t.name}|${t.progress ?? ''}|${t.custom_class || ''}`
+}
+
+// Popup helpers; callers pass already-escaped HTML.
+function popupRowHtml(labelHtml: string, valueHtml: string): string {
+    return (
+        `<div class="GanttPopup__row">` +
+        `<span class="GanttPopup__label">${labelHtml}</span>` +
+        `<span class="GanttPopup__value">${valueHtml}</span>` +
+        `</div>`
+    )
+}
+
+function cardTitleHtml(card: Card, untitled: string): string {
+    return `${card.fields?.icon ? escapeHtml(card.fields.icon) + ' ' : ''}${escapeHtml(card.title || untitled)}`
 }
 
 // escapeHtml mirrors the tiny helper Calendar uses inline — popups receive

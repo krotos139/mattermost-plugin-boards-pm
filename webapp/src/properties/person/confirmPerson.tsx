@@ -107,6 +107,7 @@ const ConfirmPerson = (props: PropertyProps): JSX.Element => {
             <PersonSelector
                 userIDs={userIDs}
                 allowAddUsers={allowAddUsers}
+                boardId={board.id}
                 isMulti={isMulti}
                 readOnly={readOnly}
                 emptyDisplayValue={emptyDisplayValue}
